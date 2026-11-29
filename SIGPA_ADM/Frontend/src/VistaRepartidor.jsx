@@ -8,6 +8,7 @@ import { agregarCatalogo, ajustarEntregada, datosEntrega, formEntrega, resumenEn
 import { resuelta } from './estados';
 import { enlaceComoLlegar, estadoRuta, guardarEnCamino, leerEnCamino, paradaEnCamino, paradaMarcada, reemplazarParada, textoResultado } from './reparto';
 import { agruparPorViaje } from './viajes';
+import { aplicarCola, encolar, esSinConexion, guardarCola, guardarRuta, leerCola, leerRutaGuardada, quitarDeCola } from './sinConexion';
 
 const dinero = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
 const RECARGA_MS = 30000;
@@ -26,30 +27,104 @@ export default function VistaRepartidor({ session, onLogout }) {
   const [enCamino, setEnCamino] = useState(leerEnCamino);
   const [vueltas, setVueltas] = useState(0);
 
-  const cargar = useCallback(() => (guardandoRef.current > 0 ? Promise.resolve() : api('/repartidor/ruta').then(d => { if (guardandoRef.current === 0) { setDatos(d); setError(''); } }).catch(e => setError(e.message))), []);
-  useEffect(() => { cargar(); }, [cargar]);
+  // Sin señal: lo marcado queda en una cola en el celular y se envía solo al volver la conexión (ver sinConexion.js).
+  const usuario = session.user.email;
+  const [cola, setColaEstado] = useState(() => leerCola(usuario));
+  const colaRef = useRef(cola);
+  const actualizarCola = useCallback(nueva => { colaRef.current = nueva; setColaEstado(nueva); guardarCola(usuario, nueva); }, [usuario]);
+  const [sinSenal, setSinSenal] = useState(false);
+  const [rutaGuardadaEn, setRutaGuardadaEn] = useState(null);
+  // Lo marcado sin señal que el servidor rechazó al enviarlo. Queda a la vista hasta que el repartidor lo cierre
+  // (una recarga no lo borra, a diferencia de los demás errores).
+  const [rechazo, setRechazo] = useState('');
+
+  const cargar = useCallback(() => (guardandoRef.current > 0 ? Promise.resolve() : api('/repartidor/ruta').then(d => {
+    if (guardandoRef.current > 0) return;
+    guardarRuta(usuario, d);
+    setDatos(aplicarCola(d, colaRef.current, paradaMarcada)); setError(''); setSinSenal(false); setRutaGuardadaEn(null);
+  }).catch(e => {
+    if (!esSinConexion(e)) return setError(e.message);
+    setSinSenal(true);
+    // Sin señal y sin ruta en pantalla (por ejemplo, abrió la app sin señal): se muestra la última descargada.
+    setDatos(actual => {
+      if (actual) return actual;
+      const guardada = leerRutaGuardada(usuario);
+      if (!guardada) return actual;
+      setRutaGuardadaEn(guardada.guardada_en);
+      return aplicarCola(guardada.datos, colaRef.current, paradaMarcada);
+    });
+  })), [usuario]);
+
+  // Envía la cola en el orden en que se marcó. Si sigue sin señal, se detiene y lo intenta más tarde; si el
+  // servidor rechaza una parada, se saca de la cola, vuelve a como estaba y se avisa para revisarla.
+  const enviandoCola = useRef(false);
+  const enviarCola = useCallback(async () => {
+    if (enviandoCola.current || !colaRef.current.length) return;
+    enviandoCola.current = true;
+    const rechazadas = [];
+    try {
+      for (const pendiente of [...colaRef.current]) {
+        try {
+          const guardada = await api(`/repartidor/paradas/${pendiente.id}/resultado`, { method: 'POST', body: JSON.stringify(pendiente.cuerpo) });
+          actualizarCola(quitarDeCola(colaRef.current, pendiente.id));
+          setDatos(d => reemplazarParada(d, guardada));
+        } catch (e) {
+          if (esSinConexion(e)) { setSinSenal(true); return; }
+          actualizarCola(quitarDeCola(colaRef.current, pendiente.id));
+          setDatos(d => reemplazarParada(d, pendiente.anterior));
+          rechazadas.push(`${pendiente.anterior?.cliente_nombre || `pedido ${pendiente.id}`} (${String(e.message).replace(/\.+$/, '')})`);
+        }
+      }
+      setSinSenal(false);
+    } finally {
+      enviandoCola.current = false;
+      if (rechazadas.length) setRechazo(`No se pudo guardar lo que marcaste sin señal en: ${rechazadas.join('; ')}. Revisa esas paradas y márcalas de nuevo.`);
+    }
+    if (!colaRef.current.length) cargar();
+  }, [actualizarCola, cargar]);
+  // Primero se envía lo pendiente y después se trae la ruta, para que la recarga no lo pise.
+  const sincronizar = useCallback(async () => { await enviarCola(); if (!colaRef.current.length) await cargar(); }, [enviarCola, cargar]);
+  useEffect(() => { sincronizar(); }, [sincronizar]);
+  useEffect(() => {
+    const alVolverSenal = () => sincronizar();
+    window.addEventListener('online', alVolverSenal);
+    return () => window.removeEventListener('online', alVolverSenal);
+  }, [sincronizar]);
   const cargarCombustible = useCallback(() => api('/repartidor/combustible').then(setCombustible).catch(e => setError(e.message)), []);
   useEffect(() => { cargarCombustible(); }, [cargarCombustible]);
   // Catálogo para dejar productos que el cliente no pidió. Si no carga, solo se ajusta lo pedido.
   const [productos, setProductos] = useState([]);
   useEffect(() => { api('/productos').then(p => setProductos(Array.isArray(p) ? p : [])).catch(() => {}); }, []);
   useEffect(() => {
-    const timer = setInterval(() => { if (!document.hidden) cargar(); }, RECARGA_MS);
+    const timer = setInterval(() => { if (!document.hidden) sincronizar(); }, RECARGA_MS);
     return () => clearInterval(timer);
-  }, [cargar]);
+  }, [sincronizar]);
   // Al volver desde Google Maps: datos frescos y la parada a la vista.
   useEffect(() => {
-    const alVolver = () => { if (!document.hidden) { cargar(); setVueltas(v => v + 1); } };
+    const alVolver = () => { if (!document.hidden) { sincronizar(); setVueltas(v => v + 1); } };
     document.addEventListener('visibilitychange', alVolver);
     return () => document.removeEventListener('visibilitychange', alVolver);
-  }, [cargar]);
+  }, [sincronizar]);
 
   // Respuesta inmediata: la parada se ve marcada al tocar el botón y se guarda por detrás. Mientras haya
   // guardados en curso no se recarga la ruta, para que una recarga no muestre un estado anterior.
+  // Deja la marca en la cola: la parada se ve marcada como "pendiente de enviar" (o, si se corrige una marca que
+  // nunca se envió, vuelve a como venía del servidor).
+  function dejarEnCola(parada, cuerpo) {
+    const previa = colaRef.current.find(x => x.id === parada.id);
+    const nueva = encolar(colaRef.current, previa ? previa.anterior : parada, cuerpo);
+    actualizarCola(nueva);
+    const enCola = nueva.find(x => x.id === parada.id);
+    setDatos(d => reemplazarParada(d, enCola ? { ...paradaMarcada(enCola.anterior, cuerpo), pendiente: true } : previa.anterior));
+    setSinSenal(true);
+  }
+
   async function marcar(id, cuerpo) {
     const anterior = datos?.paradas.find(p => p.id === id);
     if (!anterior) return;
     setError('');
+    // Sin señal, o con marcas de esta parada todavía sin enviar: directo a la cola, para no desordenarlas.
+    if (anterior.pendiente || navigator.onLine === false) return dejarEnCola(anterior, cuerpo);
     setDatos(d => reemplazarParada(d, paradaMarcada(anterior, cuerpo)));
     setGuardando(g => new Set(g).add(id));
     guardandoRef.current += 1;
@@ -57,6 +132,7 @@ export default function VistaRepartidor({ session, onLogout }) {
       const guardada = await api(`/repartidor/paradas/${id}/resultado`, { method: 'POST', body: JSON.stringify(cuerpo) });
       setDatos(d => reemplazarParada(d, guardada));
     } catch (e) {
+      if (esSinConexion(e)) return dejarEnCola(anterior, cuerpo);
       setDatos(d => reemplazarParada(d, anterior));
       setError(`No se pudo guardar la parada de ${anterior.cliente_nombre || `el pedido ${id}`}: ${String(e.message).replace(/\.+$/, '')}. Vuelve a marcarla.`);
       window.scrollTo({ top: 0 });
@@ -85,13 +161,18 @@ export default function VistaRepartidor({ session, onLogout }) {
     <header className="repartidor-cabecera">
       <img src="/marca/logo-blanco.svg" alt="Agua DM" width="2320" height="2280"/>
       <div><small>Repartidor</small><strong>{datos?.repartidor?.nombre || session.user.email}</strong></div>
-      <button onClick={async () => { await logout(); onLogout(); }}>Salir</button>
+      <button onClick={async () => { if (cola.length && !window.confirm(`Tienes ${cola.length === 1 ? '1 parada' : `${cola.length} paradas`} sin enviar. Si sales ahora, quedan guardadas en este celular y se envían cuando vuelvas a entrar con señal. ¿Salir igual?`)) return; await logout(); onLogout(); }}>Salir</button>
     </header>
     <main>
       {error && <p role="alert" className="error">{error}</p>}
       {!datos && !error && <p className="muted">Cargando tu ruta…</p>}
       {datos && !paradas.length && <p className="notice">No tienes una ruta asignada para hoy. Avísale a la administración si deberías tenerla.</p>}
       {paradas.length > 0 && <>
+        {rechazo && <div role="alert" className="error aviso-rechazo"><p>{rechazo}</p><button type="button" className="enlace" onClick={() => setRechazo('')}>Entendido</button></div>}
+        {(sinSenal || cola.length > 0) && <div className="aviso-sin-senal" role="status">
+          <strong>{sinSenal ? 'Sin señal' : 'Enviando lo marcado sin señal…'}</strong>
+          <span>{cola.length ? `${cola.length === 1 ? '1 parada' : `${cola.length} paradas`} por enviar. Se envían solas cuando vuelve la señal; no cierres sesión.` : 'Puedes seguir marcando: se envía solo cuando vuelve la señal.'}{rutaGuardadaEn && ` Ruta descargada a las ${new Date(rutaGuardadaEn).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}.`}</span>
+        </div>}
         <div className="repartidor-avance" aria-live="polite">
           <div className="avance-fila">
             <p className="avance-cifra" aria-label={`${listas} de ${paradas.length} paradas listas`}>{listas}<span>/{paradas.length}</span></p>
@@ -221,7 +302,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       </div>
     </div>
     {lista ? <div className="tarjeta-resultado">
-      <strong>{textoResultado(p)}</strong>
+      <strong>{textoResultado(p)}{p.pendiente && <small className="por-enviar">Sin señal · por enviar</small>}</strong>
       {!enviando && <button type="button" className="enlace" onClick={() => marcar({ resultado: null })}>Corregir</button>}
     </div> : <>
       {paso === null && <>
