@@ -186,18 +186,30 @@ function FilaCantidad({ linea: l, detalle, enviando, onCambio }) {
 
 function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onComoLlegar, enviando, onMarcar }) {
   // paso: null (botones), 'total' (¿se entregó todo?), 'ajustar' (cuánto entregó), 'pago' (elegir el método) o 'no' (confirmar que no se pudo entregar).
-  const [paso, setPaso] = useState(null);
+  const [paso, cambiarPaso] = useState(null);
   const [form, setForm] = useState([]);
+  // Al cambiar de paso (o marcar) la tarjeta cambia de alto y el resto de la lista se corre: se vuelve a
+  // mostrar esta tarjeta para no quedar mirando otra parada. Solo cuando lo hizo el repartidor.
+  const tarjeta = useRef(null);
+  const volver = useRef(false);
+  const setPaso = valor => { volver.current = true; cambiarPaso(valor); };
+  const marcar = cuerpo => { volver.current = true; onMarcar(cuerpo); };
+  useEffect(() => {
+    if (!volver.current || !tarjeta.current) return;
+    volver.current = false;
+    const { top } = tarjeta.current.getBoundingClientRect();
+    if (top < 140 || top > window.innerHeight * 0.55) tarjeta.current.scrollIntoView({ block: 'start' });
+  });
   const resumen = resumenEntrega(form);
   const empezarEntrega = () => { setForm(formEntrega(p.lineas)); setPaso('total'); };
   const entregoTodo = () => { setForm(formEntrega(p.lineas)); setPaso('pago'); };
-  const pagar = medio_pago => onMarcar({ resultado: 'entregado', medio_pago, ...datosEntrega(form) });
+  const pagar = medio_pago => marcar({ resultado: 'entregado', medio_pago, ...datosEntrega(form) });
   const lista = resuelta(p);
   const enlace = enlaceComoLlegar(p);
   const nombre = p.cliente_nombre || `Pedido ${p.id}`;
-  useEffect(() => { setPaso(null); }, [p.estado]);
+  useEffect(() => { cambiarPaso(null); }, [p.estado]);
   const clase = p.estado === 'entregado' ? ' entregada' : p.estado === 'no_entregado' ? ' no-entregada' : enCamino ? ' en-camino' : siguiente ? ' siguiente' : '';
-  return <article id={`parada-${p.id}`} className={`tarjeta-parada${clase}`}>
+  return <article id={`parada-${p.id}`} ref={tarjeta} className={`tarjeta-parada${clase}`}>
     {enviando && <span className="guardando-parada" role="status" aria-label="Guardando" title="Guardando"/>}
     <div className="tarjeta-datos">
       <b className="number">{numero}</b>
@@ -210,7 +222,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
     </div>
     {lista ? <div className="tarjeta-resultado">
       <strong>{textoResultado(p)}</strong>
-      {!enviando && <button type="button" className="enlace" onClick={() => onMarcar({ resultado: null })}>Corregir</button>}
+      {!enviando && <button type="button" className="enlace" onClick={() => marcar({ resultado: null })}>Corregir</button>}
     </div> : <>
       {paso === null && <>
         <div className="tarjeta-contacto">
@@ -258,7 +270,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       {paso === 'no' && <div className="tarjeta-paso">
         <p><strong>¿Confirmas que no se pudo entregar?</strong></p>
         <div className="tarjeta-acciones">
-          <button type="button" className="boton-no-entregado" disabled={enviando} onClick={() => onMarcar({ resultado: 'no_entregado' })}>Sí</button>
+          <button type="button" className="boton-no-entregado" disabled={enviando} onClick={() => marcar({ resultado: 'no_entregado' })}>Sí</button>
           <button type="button" disabled={enviando} onClick={() => setPaso(null)}>Volver</button>
         </div>
       </div>}

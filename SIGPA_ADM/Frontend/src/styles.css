@@ -1057,3 +1057,5 @@ td.celda-acciones button+button{margin-left:6px}
 .aviso-revision p{margin:0 0 6px}
 .aviso-revision strong{color:#7a4b00}
 .aviso-revision button{margin:4px 0 0;border-radius:999px}
+/* Al volver a una tarjeta, que no quede tapada por la cabecera y la franja de la ruta. */
+.repartidor .tarjeta-parada{scroll-margin-top:150px}
