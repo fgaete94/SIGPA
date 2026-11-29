@@ -1057,3 +1057,9 @@ td.celda-acciones button+button{margin-left:6px}
 .aviso-revision p{margin:0 0 6px}
 .aviso-revision strong{color:#7a4b00}
 .aviso-revision button{margin:4px 0 0;border-radius:999px}
+/* Al volver a una tarjeta, que no quede tapada por la cabecera y la franja de la ruta. */
+.repartidor .tarjeta-parada{scroll-margin-top:150px}
+/* Cabecera y franja de la ruta pegadas al bajar: la cabecera mide fijo 60 px y la franja se fija justo debajo (1 px montada para que no se asome nada entre ambas). */
+.repartidor .repartidor-cabecera{box-sizing:border-box;height:60px}
+.repartidor .ruta-encabezado{top:59px}
+.repartidor .tarjeta-parada{scroll-margin-top:140px}
