@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SIN_VIAJE, agruparPorViaje, contarViajes, encabezadoViaje, ordenViaje, problemasViajes, reemplazarViaje, resumenPeso, terminaEn, tituloGrupo } from './viajes.js';
+import { SIN_VIAJE, agruparPorViaje, contarViajes, encabezadoViaje, ordenViaje, pesoLibre, problemasViajes, reemplazarViaje, resumenPeso, terminaEn, tituloGrupo } from './viajes.js';
 
 const parada = (pedido_id, viaje, orden_entrega) => ({ pedido_id, viaje, orden_entrega });
 
@@ -43,7 +43,7 @@ test('problemas que el backend rechazaría al confirmar', () => {
   assert.deepEqual(problemasViajes([1100, 700]), []);
   assert.deepEqual(problemasViajes([700, 700]), [], 'empatar con el último está permitido');
   assert.match(problemasViajes([1101])[0], /pesa 1\.101 kg/);
-  assert.match(problemasViajes([500, 600])[0], /más liviana/);
+  assert.deepEqual(problemasViajes([500, 600]), [], 'el orden de las vueltas lo decide la administración');
   assert.match(problemasViajes([100, 100, 100, 50])[0], /máximo es 3/);
 });
 
@@ -53,4 +53,9 @@ test('resumen del peso de lo marcado', () => {
   assert.equal(resumenPeso([]).viajes, 1);
   assert.deepEqual(resumenPeso([{ pedido_id: 9, peso_kg: 1200 }]).sobreCapacidad.map(p => p.pedido_id), [9]);
   assert.equal(resumenPeso([{ peso_kg: 1100 }, { peso_kg: 1100 }, { peso_kg: 1101 }]).excedido, true);
+});
+
+test('kilos que todavía caben en las vueltas del día', () => {
+  assert.equal(pesoLibre(0), 3300);
+  assert.equal(pesoLibre(3280), 20);
 });

@@ -70,15 +70,33 @@ export function viajesVista(estado) {
 // Los sacados no se envían: siguen pendientes y vuelven a "Preparar ruta". Los sin resolver se confirman
 // con su motivo para que queden como "Dirección por revisar" (igual que al planificar directo).
 // Cada parada va con su viaje; su posición en la lista es su orden dentro del viaje.
-export function datosConfirmar(estado) {
+export function datosConfirmar(estado, forzar = false) {
   const numero = new Map(viajesVista(estado).grupos.map(g => [g.viaje, g.numero]));
   return {
+    ...(forzar && { forzar: true }),
     paradas: estado.paradas.map(({ pedido_id, viaje = null, latitud, longitud, version }) => ({ pedido_id, ...(viaje != null && { viaje: numero.get(viaje) }), latitud, longitud, version })),
     sin_resolver: estado.sinResolver.map(({ pedido_id, motivo, version }) => ({ pedido_id, motivo, version })),
   };
 }
 
-export const puedeConfirmar = estado => estado.paradas.length + estado.sinResolver.length > 0 && !viajesVista(estado).problemas.length;
+// Con problemas de peso o de vueltas solo se confirma como excepción (forzar).
+export const puedeConfirmar = (estado, forzar = false) => estado.paradas.length + estado.sinResolver.length > 0 && (forzar || !viajesVista(estado).problemas.length);
+
+// Número para una ruta nueva hecha a mano (pasarle paradas con cambiarViaje).
+export const viajeNuevo = estado => Math.max(0, ...estado.paradas.map(p => p.viaje ?? 0)) + 1;
+
+// Agrega a la ruta, sin recalcular, un pedido pendiente que ya tiene ubicación (de /rutas/pedidos-pendientes),
+// al final del viaje indicado. Al confirmar, el backend valida que siga igual (version).
+export function agregarPendiente(estado, pedido, viaje) {
+  if (estado.paradas.some(p => p.pedido_id === pedido.pedido_id) || pedido.latitud == null || pedido.longitud == null) return estado;
+  const { pedido_id, cliente_nombre, direccion_texto, latitud, longitud, version, peso_kg = null } = pedido;
+  const parada = { pedido_id, viaje, cliente_nombre, direccion_texto, latitud, longitud, version, peso_kg, agregado: true };
+  const posicion = p => p.viaje ?? Infinity;
+  return { ...estado, fuera: estado.fuera.filter(p => p.pedido_id !== pedido_id), paradas: [...estado.paradas, parada].sort((a, b) => posicion(a) - posicion(b)) };
+}
+
+// Pendientes que se pueden agregar a mano: con ubicación y peso, que no estén ya en la ruta propuesta.
+export const agregables = (estado, pendientes) => pendientes.filter(p => p.latitud != null && p.longitud != null && p.peso_kg != null && !p.motivo_revision_direccion && ![...estado.paradas, ...estado.sinResolver].some(x => x.pedido_id === p.pedido_id));
 
 // Para revisar en el mapa dónde ubicó n8n cada parada.
 export const enlacePunto = p => `https://www.google.com/maps/search/?api=1&query=${p.latitud},${p.longitud}`;

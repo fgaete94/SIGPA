@@ -4,7 +4,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.core.security import get_current_user, require_admin
-from app.services.ruta_service import confirmar_ruta, listar_pendientes, planificar_ruta, ruta_actual
+from app.services.ruta_service import (
+    confirmar_ruta,
+    listar_pendientes,
+    planificar_ruta,
+    reordenar_viajes,
+    ruta_actual,
+)
 
 router = APIRouter(tags=["rutas"], dependencies=[Depends(require_admin)])
 
@@ -26,6 +32,8 @@ class PedidoPendienteOut(BaseModel):
     # Peso del pedido en kg (SUM(cantidad * peso_kg), redondeado hacia arriba);
     # null si no se puede calcular (sin ítems o con productos sin peso).
     peso_kg: int | None = None
+    # actualizado_en, para agregarlo a mano a una vista previa (ver POST /rutas/confirmar).
+    version: datetime | None = None
 
 
 class PlanificarRutaRequest(BaseModel):
@@ -55,6 +63,16 @@ class ConfirmarRutaRequest(BaseModel):
     # ubicó ninguna dirección: igual se confirman los sin_resolver para revisarlos.
     paradas: list[ParadaConfirmadaIn] = []
     sin_resolver: list[SinResolverConfirmadoIn] = []
+    # Excepción de la administración: confirma aunque se pase del peso o de las
+    # vueltas máximas (queda registrado en auditoria con los problemas).
+    forzar: bool = False
+
+
+class ReordenarViajesRequest(BaseModel):
+    # Los números de vuelta actuales en el nuevo orden: [3, 1, 2] deja la 3 primero.
+    orden: list[int] = Field(min_length=1)
+    # Solo las vueltas de ese repartidor; sin él, las de la ruta guardada sin filtrar.
+    repartidor_id: int | None = None
 
 
 class ParadaRutaOut(BaseModel):
@@ -127,4 +145,13 @@ async def confirmar(datos: ConfirmarRutaRequest, current_user: dict = Depends(ge
         [p.model_dump() for p in datos.paradas],
         [s.model_dump() for s in datos.sin_resolver],
         current_user.get("email"),
+        forzar=datos.forzar,
     )
+
+
+@router.post("/reordenar-viajes")
+async def reordenar(datos: ReordenarViajesRequest, current_user: dict = Depends(get_current_user)):
+    """Cambia el orden de las vueltas de la ruta guardada (por ejemplo, que la
+    del centro salga primero). Solo renumera las vueltas; las paradas dentro de
+    cada una no cambian."""
+    return await reordenar_viajes(datos.orden, datos.repartidor_id, current_user.get("email"))

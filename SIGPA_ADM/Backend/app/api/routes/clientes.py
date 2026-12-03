@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
@@ -6,9 +8,15 @@ from app.core.database import SessionLocal
 from app.core.security import get_current_user, require_admin
 from app.models.cliente import Cliente
 from app.models.comuna import Comuna
+from app.models.enums import EstadoPedido
+from app.models.pedido import Pedido
 from app.models.sector import Sector
 from app.schemas.cliente import ClienteCreate, ClienteDetalleOut, ClienteOut, ClienteUpdate, SugerenciaDiaOut
 from app.services.auditoria_service import construir_snapshot, registrar_auditoria
+from app.services.coordenadas_cliente import _normalizar as normalizar_direccion
+
+# Pedidos que todavía se van a repartir: reciben las coordenadas corregidas en la ficha.
+ESTADOS_SIN_ENTREGAR = (EstadoPedido.PENDIENTE, EstadoPedido.CONFIRMADO, EstadoPedido.EN_DESPACHO)
 
 router = APIRouter(tags=["clientes"], dependencies=[Depends(require_admin)])
 
@@ -267,7 +275,44 @@ async def actualizar_cliente(
         for campo, valor in cambios.items():
             setattr(cliente, campo, valor)
 
+        # Cada pedido guarda su copia de las coordenadas al crearse. Si se corrigen en la
+        # ficha, pasan a los pedidos que aún no se entregan y van a la dirección del cliente,
+        # para que "Preparar ruta" y el celular del repartidor usen la ubicación nueva.
+        pedidos_actualizados = []
+        if (
+            ("latitud" in cambios or "longitud" in cambios)
+            and cliente.latitud is not None
+            and cliente.longitud is not None
+        ):
+            result = await session.execute(
+                select(Pedido).where(
+                    Pedido.cliente_id == id,
+                    Pedido.estado.in_(ESTADOS_SIN_ENTREGAR),
+                )
+            )
+            for pedido in result.scalars():
+                # Misma regla que usa_direccion_del_cliente, sin cargar la relación (sesión async).
+                if pedido.direccion_despacho and normalizar_direccion(pedido.direccion_despacho) != normalizar_direccion(
+                    cliente.direccion
+                ):
+                    continue
+                if pedido.latitud == cliente.latitud and pedido.longitud == cliente.longitud:
+                    continue
+                pedidos_actualizados.append((pedido, construir_snapshot(pedido)))
+                pedido.latitud = cliente.latitud
+                pedido.longitud = cliente.longitud
+                pedido.actualizado_en = datetime.utcnow()
+
         await session.commit()
+        for pedido, antes in pedidos_actualizados:
+            await registrar_auditoria(
+                usuario=current_user.get("email"),
+                entidad="pedido",
+                entidad_id=pedido.id,
+                accion="coordenadas_desde_cliente",
+                antes=antes,
+                despues=construir_snapshot(pedido),
+            )
         await session.refresh(cliente)
 
         await registrar_auditoria(

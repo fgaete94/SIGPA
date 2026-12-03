@@ -362,6 +362,15 @@ button.calendario-semana-fila.elegida,button.calendario-semana-fila.elegida:hove
 .asignar-rutas{display:flex;flex-wrap:wrap;gap:10px 14px}
 .asignar-rutas label{flex:0 1 220px;margin:0}
 .asignar-previa select{display:block;margin-top:4px;width:100%}
+.agregar-previa{margin:18px 0 6px;border:0;padding:0}
+.agregar-previa legend{font-weight:700;padding:0;margin-bottom:4px}
+.agregar-previa p{margin:0 0 8px}
+.agregar-fila{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.agregar-fila select:first-child{flex:1 1 280px;min-width:0}
+.excepcion{display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:600}
+.excepcion input{width:auto;margin:0}
+.orden-vuelta{display:inline-flex;gap:4px}
+.orden-vuelta button{min-width:36px;padding-inline:8px}
 .ayuda-coordenadas{margin:-10px 0 16px;font-size:13px}
 .resumen-entregas{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0 0 12px;padding:0;list-style:none;font-size:15px;color:var(--tinta)}
 .entregas-dia tr.fila-entregada td{background:#e3f3da}

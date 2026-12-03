@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cambiada, cambiarViaje, datosConfirmar, enlacePunto, estadoVistaPrevia, moverParada, puedeConfirmar, reponer, restablecer, sacar, viajesVista } from './vistaPrevia.js';
+import { agregables, agregarPendiente, cambiada, cambiarViaje, datosConfirmar, enlacePunto, estadoVistaPrevia, moverParada, puedeConfirmar, reponer, restablecer, sacar, viajeNuevo, viajesVista } from './vistaPrevia.js';
 
 const parada = (pedido_id, orden_entrega) => ({ pedido_id, orden_entrega, cliente_nombre: `C${pedido_id}`, direccion_texto: `Calle ${pedido_id}`, latitud: -33 - pedido_id / 100, longitud: -71.5, version: '2026-10-18T12:00:00.123456' });
 const respuesta = {
@@ -98,12 +98,33 @@ test('pasar una parada a otro viaje recalcula pesos y destino, y avisa lo que el
   assert.equal(puedeConfirmar(e), true);
   e = cambiarViaje(e, 12, 2);
   assert.deepEqual(resumen(e), [[1, 500, 'planta', [11]], [2, 950, 'planta', [21, 22, 13, 12]]]);
-  assert.match(viajesVista(e).problemas[0], /más liviana/);
-  assert.equal(puedeConfirmar(e), false);
+  assert.deepEqual(viajesVista(e).problemas, [], 'la última ya no tiene que ser la más liviana');
   // Todo en el viaje 1: 1.450 kg, más de lo que carga el camión.
   e = cambiarViaje(cambiarViaje(estadoVistaPrevia(conViajes, pesos), 21, 1), 22, 1);
   assert.deepEqual(resumen(e), [[1, 1450, 'planta', [11, 12, 13, 21, 22]]]);
   assert.match(viajesVista(e).problemas[0], /pesa 1\.450 kg/);
+  assert.equal(puedeConfirmar(e), false);
+  assert.equal(puedeConfirmar(e, true), true, 'como excepción sí se puede');
+  assert.equal(datosConfirmar(e, true).forzar, true);
+  assert.equal('forzar' in datosConfirmar(e), false);
+});
+
+test('nueva ruta a mano y agregar un pendiente sin recalcular', () => {
+  let e = estadoVistaPrevia(conViajes, pesos);
+  assert.equal(viajeNuevo(e), 3);
+  e = cambiarViaje(e, 22, viajeNuevo(e));
+  assert.deepEqual(datosConfirmar(e).paradas.map(p => [p.pedido_id, p.viaje]).at(-1), [22, 3]);
+  const pendientes = [
+    { pedido_id: 40, cliente_nombre: 'Nuevo', direccion_texto: 'Calle 1', latitud: -33, longitud: -71.5, version: 'v40', peso_kg: 20 },
+    { pedido_id: 41, cliente_nombre: 'Sin ubicación', latitud: null, longitud: null, peso_kg: 20 },
+    { pedido_id: 11, cliente_nombre: 'Ya está', latitud: -33, longitud: -71.5, peso_kg: 20 },
+  ];
+  assert.deepEqual(agregables(e, pendientes).map(p => p.pedido_id), [40]);
+  e = agregarPendiente(e, pendientes[0], 1);
+  const enviada = datosConfirmar(e).paradas.find(p => p.pedido_id === 40);
+  assert.deepEqual(enviada, { pedido_id: 40, viaje: 1, latitud: -33, longitud: -71.5, version: 'v40' });
+  assert.deepEqual(agregables(e, pendientes), []);
+  assert.equal(agregarPendiente(e, pendientes[1], 1), e, 'sin ubicación no se agrega');
 });
 
 test('si un viaje queda vacío los siguientes se renumeran; al confirmar va el viaje de cada parada', () => {

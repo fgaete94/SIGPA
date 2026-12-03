@@ -47,15 +47,17 @@ export function reemplazarViaje(paradas, viaje, nuevas) {
 // Misma regla que el backend: solo el último viaje, si hay al menos 2 y pesa menos que el umbral, termina en casa.
 export const terminaEn = pesos => pesos.map((peso, i) => (pesos.length >= 2 && i === pesos.length - 1 && peso < UMBRAL_CASA_KG ? 'casa' : 'planta'));
 
-// Lo que el backend rechazaría al confirmar (pesos de cada viaje en orden): así se avisa antes de enviar.
+// Reglas que el backend aplica al confirmar (pesos de cada viaje en orden): así se avisa antes de enviar.
+// La administración puede confirmar igual como excepción (POST /rutas/confirmar con forzar).
 export function problemasViajes(pesos) {
   const problemas = [];
   if (pesos.length > MAX_VIAJES) problemas.push(`Hay ${pesos.length} rutas y el máximo es ${MAX_VIAJES}.`);
   pesos.forEach((peso, i) => { if (peso > CAPACIDAD_KG) problemas.push(`La ruta ${i + 1} pesa ${kilos(peso)} y el camión carga hasta ${kilos(CAPACIDAD_KG)}.`); });
-  const ultimo = pesos.at(-1);
-  if (pesos.length >= 2 && pesos.slice(0, -1).some(peso => peso < ultimo)) problemas.push(`La última ruta (${pesos.length}) tiene que ser la más liviana: pasa paradas de esa ruta a otra o vuelve al orden propuesto.`);
   return problemas;
 }
+
+// Para "Preparar ruta": kilos que todavía caben en las vueltas del día.
+export const pesoLibre = totalMarcado => CAPACIDAD_KG * MAX_VIAJES - totalMarcado;
 
 // Para "Preparar ruta": cuántos viajes harán falta como mínimo y si lo elegido se puede planificar.
 export function resumenPeso(pedidos) {
