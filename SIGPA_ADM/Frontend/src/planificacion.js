@@ -1,9 +1,9 @@
 // Lógica de la pestaña Rutas que no depende de React (se prueba en planificacion.test.js).
 import { kilos } from './viajes.js';
 
-// Igual a RUTA_MAX_PEDIDOS del backend (en Render, 50; el valor por defecto de app/core/config.py es 30):
+// Igual a RUTA_MAX_PEDIDOS del backend (en Render, 70; el valor por defecto de app/core/config.py es 30):
 // sobre ese número POST /rutas/planificar responde 422.
-export const RUTA_MAX_PEDIDOS = 50;
+export const RUTA_MAX_PEDIDOS = 70;
 
 // Marca o desmarca un pedido sin pasar del máximo.
 export function alternarSeleccion(ids, id, marcado, maximo = RUTA_MAX_PEDIDOS) {
