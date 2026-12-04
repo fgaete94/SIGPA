@@ -29,6 +29,12 @@ class PedidoOut(BaseModel):
     resultado_en: datetime | None = None
     reagendado_para: date | None = None
     entrega_ajustada: bool = False
+    # Registro de la entrega desde el celular (ver models/pedido.py).
+    comentario_entrega: str | None = None
+    marcado_en: datetime | None = None
+    entrega_latitud: float | None = None
+    entrega_longitud: float | None = None
+    entrega_precision_m: int | None = None
     # Pedido grande del bot que la ejecutiva debe revisar, y por qué.
     requiere_revision: bool = False
     motivo_revision: str | None = None

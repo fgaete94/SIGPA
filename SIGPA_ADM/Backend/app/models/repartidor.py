@@ -56,3 +56,32 @@ class CargaCombustible(Base):
     creado_en: Mapped[datetime] = mapped_column(
         DateTime(timezone=False), nullable=False, server_default=func.now()
     )
+
+
+class CierreRuta(Base):
+    """Comentario del repartidor al terminar la ruta del día."""
+
+    __tablename__ = "cierre_ruta"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    repartidor_id: Mapped[int] = mapped_column(ForeignKey("repartidor.id"), nullable=False)
+    comentario: Mapped[str] = mapped_column(String(1000), nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), nullable=False, server_default=func.now()
+    )
+
+
+class GastoOperacional(Base):
+    """Gasto del repartidor durante la ruta (peaje, colación...). foto_path: la
+    boleta en el bucket privado "boletas" de Supabase Storage, si la adjuntó."""
+
+    __tablename__ = "gasto_operacional"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    repartidor_id: Mapped[int] = mapped_column(ForeignKey("repartidor.id"), nullable=False)
+    monto: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    motivo: Mapped[str] = mapped_column(String(200), nullable=False)
+    foto_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    creado_en: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), nullable=False, server_default=func.now()
+    )

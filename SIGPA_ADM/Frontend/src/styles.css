@@ -1078,3 +1078,14 @@ td.celda-acciones button+button{margin-left:6px}
 .aviso-sin-senal span{font-size:14px}
 .tarjeta-resultado .por-enviar{display:block;width:fit-content;margin-top:4px;padding:1px 9px;border-radius:999px;background:#fff1c2;color:#7a4b00;font-size:12px;font-weight:700}
 .aviso-rechazo p{margin:0 0 6px}
+
+/* Registro de entrega, carga por vuelta y cierre del repartidor */
+.carga-vuelta { display: block; font-size: .8rem; font-weight: 600; opacity: .9; margin-top: 2px; }
+.comentario-entrega { display: grid; gap: 4px; margin: 8px 0; font-size: .9rem; }
+.comentario-entrega input { width: 100%; }
+.comentario-hecho { display: block; font-weight: 400; font-style: italic; }
+.registro-parada { display: block; color: var(--muted, #5b6b7b); }
+.ventana-cierre h3 { margin: 14px 0 6px; font-size: 1rem; }
+.ventana-cierre textarea { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+.form-gasto { display: grid; gap: 8px; }
+.foto-boleta { text-align: center; cursor: pointer; }

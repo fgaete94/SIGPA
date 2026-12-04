@@ -109,6 +109,11 @@ def _pedido_a_out(pedido: Pedido) -> PedidoOut:
         resultado_en=pedido.resultado_en,
         reagendado_para=pedido.reagendado_para,
         entrega_ajustada=pedido.entrega_ajustada,
+        comentario_entrega=pedido.comentario_entrega,
+        marcado_en=pedido.marcado_en,
+        entrega_latitud=pedido.entrega_latitud,
+        entrega_longitud=pedido.entrega_longitud,
+        entrega_precision_m=pedido.entrega_precision_m,
         requiere_revision=pedido.requiere_revision,
         motivo_revision=pedido.motivo_revision,
     )
