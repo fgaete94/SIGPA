@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { login, logout, onSessionExpired, restoreSession } from './auth';
 import { api } from './api';
+import { confirmar } from './confirmar';
 import { DIAS_REPARTO } from './clientes';
 import Despacho from './Despacho';
 import EditarPedido from './EditarPedido';
@@ -144,8 +145,8 @@ function Dashboard({ session, onLogout, onInactividad }) {
     const para = siguienteDiaReparto(hoyChile());
     resolverNoEntregado(p, `/pedidos/${p.id}/reagendar`, { para }, `Pedido #${p.id} reagendado para el ${fechaCorta(`${para}T12:00:00Z`)}: volvió a Pendientes.`);
   }
-  function cancelarPedido(p) {
-    if (!window.confirm(`¿Cancelar el pedido #${p.id} de ${p.cliente_nombre || 'este cliente'}? No se volverá a despachar.`)) return;
+  async function cancelarPedido(p) {
+    if (!(await confirmar(`¿Cancelar el pedido #${p.id} de ${p.cliente_nombre || 'este cliente'}? No se volverá a despachar.`, { titulo: 'Cancelar pedido', aceptar: 'Sí, cancelar', peligro: true }))) return;
     resolverNoEntregado(p, `/pedidos/${p.id}/cancelar`, {}, `Pedido #${p.id} cancelado.`);
   }
   // #99: abre el registro de entrega (desde la tabla, el detalle o la ruta en curso).

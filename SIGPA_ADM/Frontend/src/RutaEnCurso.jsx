@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useCerrarAlSalir } from './cerrarAlSalir';
 import { api, apiBlob } from './api';
+import { confirmar } from './confirmar';
 import { DISTANCIA_LEJOS_M, distanciaMetros, textoDistancia, textoHoras } from './registroEntrega';
 import { hoyChile } from './fechas.js';
 import { ETIQUETA_ESTADO, despachables, enDespacho, resuelta } from './estados';
@@ -62,7 +63,7 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
     const porDespachar = sale ? despachables(grupo.paradas) : enDespacho(grupo.paradas);
     const nombre = grupo.viaje != null ? `la Ruta ${grupo.viaje}` : 'la ruta';
     const cuales = porDespachar.length === 1 ? 'el pedido' : `los ${porDespachar.length} pedidos`;
-    if (!window.confirm(sale ? `¿Marcar ${cuales} de ${nombre} como "en despacho"?` : `¿Volver ${cuales} de ${nombre} a "confirmado"? Úsalo solo si el camión todavía no salió.`)) return;
+    if (!(await confirmar(sale ? `¿Marcar ${cuales} de ${nombre} como "en despacho"?` : `¿Volver ${cuales} de ${nombre} a "confirmado"? Úsalo solo si el camión todavía no salió.`, sale ? { titulo: 'Salió a reparto', aceptar: 'Sí, salió' } : { titulo: 'Deshacer confirmación', aceptar: 'Sí, deshacer', peligro: true }))) return;
     setDespachando(`${grupo.viaje ?? 'sin-viaje'}:${destino}`); setResultado(null);
     const fallidos = [];
     for (const id of porDespachar) {

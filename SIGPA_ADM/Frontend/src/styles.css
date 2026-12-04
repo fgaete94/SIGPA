@@ -1089,3 +1089,7 @@ td.celda-acciones button+button{margin-left:6px}
 .ventana-cierre textarea { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
 .form-gasto { display: grid; gap: 8px; }
 .foto-boleta { text-align: center; cursor: pointer; }
+.ventana-confirmar{width:min(440px,100%)!important}
+.ventana-confirmar p{margin:8px 0 0;line-height:1.45}
+.ventana-confirmar .actions{margin-top:18px}
+button.peligro{background:#c0392b;border-color:#c0392b;color:#fff}
