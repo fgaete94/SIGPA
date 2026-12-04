@@ -46,13 +46,13 @@ export default function PorCobrar() {
       <header>
         <div><h3>{g.nombre}</h3>{g.telefono && <small>Tel: {g.telefono}</small>}</div>
         <strong>{dinero(g.total)}</strong>
-        {estado === 'pendientes' && <button className="primary" disabled={ocupado !== null} onClick={() => marcar(`c${g.cliente_id}`, g.pedidos.map(p => p.id), true, g.nombre)}>{ocupado === `c${g.cliente_id}` ? 'Guardando…' : g.pedidos.length > 1 ? `Marcar todo pagado (${g.pedidos.length})` : 'Marcar pagado'}</button>}
+        {estado === 'pendientes'
+          ? <button className="primary" disabled={ocupado !== null} onClick={() => marcar(`c${g.cliente_id}`, g.pedidos.map(p => p.id), true, g.nombre)}>{ocupado === `c${g.cliente_id}` ? 'Guardando…' : g.pedidos.length > 1 ? `Marcar todo pagado (${g.pedidos.length})` : 'Marcar pagado'}</button>
+          : <button disabled={ocupado !== null} onClick={() => marcar(`c${g.cliente_id}`, g.pedidos.map(p => p.id), false, g.nombre)}>{ocupado === `c${g.cliente_id}` ? 'Guardando…' : g.pedidos.length > 1 ? `Deshacer todos (${g.pedidos.length})` : 'Deshacer pago'}</button>}
       </header>
       <ul>{g.pedidos.map(p => <li key={p.id}>
         <span>#{p.id} · entregado {p.entregado_en ? fechaCorta(p.entregado_en) : '—'} · {dinero(p.total)}{p.pagado_en && ` · pagado ${fechaCorta(p.pagado_en)}${p.pagado_por ? ` por ${p.pagado_por}` : ''}`}</span>
-        {estado === 'pendientes'
-          ? g.pedidos.length > 1 && <button className="enlace" disabled={ocupado !== null} onClick={() => marcar(`p${p.id}`, [p.id], true, g.nombre)}>{ocupado === `p${p.id}` ? 'Guardando…' : 'Solo este'}</button>
-          : <button className="enlace" disabled={ocupado !== null} onClick={() => marcar(`p${p.id}`, [p.id], false, g.nombre)}>{ocupado === `p${p.id}` ? 'Guardando…' : 'Deshacer'}</button>}
+        {g.pedidos.length > 1 && <button className="enlace" disabled={ocupado !== null} onClick={() => marcar(`p${p.id}`, [p.id], estado === 'pendientes', g.nombre)}>{ocupado === `p${p.id}` ? 'Guardando…' : estado === 'pendientes' ? 'Solo este' : 'Deshacer solo este'}</button>}
       </li>)}</ul>
     </article>)}
   </section>;

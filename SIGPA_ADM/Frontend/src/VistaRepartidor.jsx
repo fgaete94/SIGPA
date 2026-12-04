@@ -26,6 +26,7 @@ export default function VistaRepartidor({ session, onLogout }) {
   const [combustible, setCombustible] = useState([]);
   const [verCombustible, setVerCombustible] = useState(false);
   const [verCierre, setVerCierre] = useState(false);
+  const [verVenta, setVerVenta] = useState(false);
   // Parada a la que fue con "Cómo llegar" y cuántas veces volvió al panel (para llevarlo de nuevo a ella).
   const [enCamino, setEnCamino] = useState(leerEnCamino);
   const [vueltas, setVueltas] = useState(0);
@@ -186,7 +187,7 @@ export default function VistaRepartidor({ session, onLogout }) {
           </div>
           <div className="barra-avance"><span style={{ width: `${(listas / paradas.length) * 100}%` }}/></div>
           {/* Sin mapa: en el celular basta "Cómo llegar" de cada parada, que abre la navegación. */}
-          <div className="mapa-filtros">{botonCombustible}<button type="button" className="boton-combustible" onClick={() => setVerCierre(true)}>Gastos y cierre</button></div>
+          <div className="mapa-filtros">{botonCombustible}<button type="button" className="boton-combustible" onClick={() => setVerCierre(true)}>Gastos y cierre</button><button type="button" className="boton-combustible" onClick={() => setVerVenta(true)}>Venta en la calle</button></div>
         </div>
         {listas === paradas.length && <div role="status" className="ok">¡Ruta terminada! Marcaste todas las paradas. <button type="button" className="enlace" onClick={() => setVerCierre(true)}>Dejar comentario final y gastos</button></div>}
         {grupos.map(g => {
@@ -208,6 +209,7 @@ export default function VistaRepartidor({ session, onLogout }) {
       </>}
     </main>
     {verCierre && <VentanaCierre onCerrar={() => setVerCierre(false)}/>}
+    {verVenta && <VentanaVenta productos={productos.filter(p => p.activo !== false)} onCerrar={() => setVerVenta(false)}/>}
     {verCombustible && <VentanaCombustible registros={combustible} onCambio={cargarCombustible} onCerrar={() => setVerCombustible(false)}/>}
   </div>;
 }
@@ -446,5 +448,69 @@ function VentanaCierre({ onCerrar }) {
       <button className="primary" disabled={ocupado}>Guardar comentario</button>
     </form>
     <button type="button" className="enlace cerrar-combustible" disabled={ocupado} onClick={onCerrar}>Cerrar</button>
+  </section></div>, document.body);
+}
+
+// Venta que sale en la calle: productos, cómo pagó y, si quiere, nombre y teléfono del cliente.
+// Queda como pedido ya entregado (con la hora y el GPS de este momento). Necesita señal.
+function VentanaVenta({ productos, onCerrar }) {
+  const [cantidades, setCantidades] = useState({});
+  const [medio, setMedio] = useState('');
+  const [nombre, setNombre] = useState('');
+  const [telefono, setTelefono] = useState('');
+  const [comentario, setComentario] = useState('');
+  const [error, setError] = useState('');
+  const [listo, setListo] = useState(null);
+  const [ocupado, setOcupado] = useState(false);
+  const gps = useRef(null);
+  useEffect(() => { gps.current = leerGps(); }, []);
+  const lineas = productos.filter(p => cantidades[p.id] > 0).map(p => ({ producto_id: p.id, cantidad: cantidades[p.id] }));
+  const total = productos.reduce((s, p) => s + (cantidades[p.id] || 0) * Number(p.precio_unitario), 0);
+  const cambiar = (id, d) => setCantidades(c => ({ ...c, [id]: Math.max(0, (c[id] || 0) + d) }));
+  async function guardar() {
+    if (!lineas.length) return setError('Agrega al menos un producto.');
+    if (!medio) return setError('Elige cómo pagó.');
+    setOcupado(true); setError('');
+    const ahora = new Date();
+    const posicion = await Promise.race([gps.current, new Promise(r => setTimeout(() => r(null), 2500))]);
+    try {
+      const r = await api('/repartidor/venta', { method: 'POST', body: JSON.stringify({ lineas, medio_pago: medio, nombre: nombre.trim() || null, telefono: telefono.trim() || null, comentario: comentario.trim() || null, ...datosRegistro({ gps: posicion, ahora }) }) });
+      setListo(r);
+    } catch (e) { setError(esSinConexion(e) ? 'Sin señal: la venta no se guardó. Inténtalo cuando vuelva la conexión.' : e.message); }
+    finally { setOcupado(false); }
+  }
+  return createPortal(<div className="modal" role="dialog" aria-modal="true" aria-labelledby="venta-titulo"><section className="ventana-combustible ventana-cierre">
+    <h2 id="venta-titulo">Venta en la calle</h2>
+    {listo ? <>
+      <p role="status" className="ok">Venta guardada: {dineroGasto(listo.total)} · {listo.cliente_nombre}{listo.cliente_nuevo && listo.cliente_nombre !== 'Venta en la calle' ? ' (cliente nuevo)' : ''}.</p>
+      <div className="tarjeta-acciones">
+        <button type="button" onClick={() => { setListo(null); setCantidades({}); setMedio(''); setNombre(''); setTelefono(''); setComentario(''); gps.current = leerGps(); }}>Otra venta</button>
+        <button type="button" className="primary" onClick={onCerrar}>Cerrar</button>
+      </div>
+    </> : <>
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="cantidades-parada">{productos.map(p => <div key={p.id} className="cantidad-parada">
+        <div><strong>{p.nombre}</strong><small>{dineroGasto(p.precio_unitario)} c/u</small></div>
+        <div className="selector-cantidad">
+          <button type="button" aria-label={`Quitar una unidad de ${p.nombre}`} disabled={ocupado || !cantidades[p.id]} onClick={() => cambiar(p.id, -1)}>−</button>
+          <output aria-live="polite">{cantidades[p.id] || 0}</output>
+          <button type="button" aria-label={`Agregar una unidad de ${p.nombre}`} disabled={ocupado} onClick={() => cambiar(p.id, 1)}>+</button>
+        </div>
+      </div>)}</div>
+      {!productos.length && <p className="muted">No se pudo cargar el catálogo. Revisa la señal y vuelve a abrir.</p>}
+      <p className="total-parada">Total: <b>{dineroGasto(total)}</b></p>
+      <p className="etiqueta-pago"><strong>¿Cómo pagó?</strong></p>
+      <div className="medios-combustible">{[['efectivo', 'Efectivo'], ['transferencia', 'Transferencia']].map(([clave, texto]) => <button type="button" key={clave} aria-pressed={medio === clave} disabled={ocupado} onClick={() => setMedio(clave)}>{texto}</button>)}</div>
+      <h3>Cliente (opcional)</h3>
+      <div className="form-gasto">
+        <label>Nombre<input maxLength={150} value={nombre} disabled={ocupado} onChange={e => setNombre(e.target.value)}/></label>
+        <label>Teléfono<input inputMode="tel" placeholder="9 1234 5678" maxLength={30} value={telefono} disabled={ocupado} onChange={e => setTelefono(e.target.value)}/></label>
+        <label>Comentario<input maxLength={250} placeholder="Ej: frente al supermercado" value={comentario} disabled={ocupado} onChange={e => setComentario(e.target.value)}/></label>
+      </div>
+      <div className="tarjeta-acciones">
+        <button type="button" disabled={ocupado} onClick={onCerrar}>Cancelar</button>
+        <button type="button" className="primary" disabled={ocupado} onClick={guardar}>{ocupado ? 'Guardando…' : 'Guardar venta'}</button>
+      </div>
+    </>}
   </section></div>, document.body);
 }
