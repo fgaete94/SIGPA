@@ -65,7 +65,7 @@ function RutaDelDia({ ruta }) {
             <td data-label="Cliente">{p.cliente_nombre || `Cliente ${p.cliente_id}`}</td>
             <td data-label="Dirección">{p.direccion || 'Sin dirección registrada'}</td>
             <td data-label="Total" className="num">{dinero(p.total)}</td>
-            <td data-label="Detalle" className="detalle-pedido">{textoDetalle(p.lineas ?? p.lineas_resumen) || '—'}</td>
+            <td data-label="Detalle" className="detalle-pedido">{textoDetalle(p.lineas ?? p.lineas_resumen, p.estado === 'entregado') || '—'}</td>
             <td data-label="Resultado"><span className={`badge ${p.estado}`}>{textoResultado(p)}</span></td>
           </tr>)}</tbody>
         </table></div>

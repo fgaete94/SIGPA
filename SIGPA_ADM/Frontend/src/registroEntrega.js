@@ -116,11 +116,12 @@ export async function comprimirFoto(archivo, maxBytes = 200 * 1024) {
 
 // Detalle corto de lo que pidió (o recibió) el cliente: "2x20L 1x12L 1 Usb 2 Disp. Básico".
 // Las promos se separan en su dispensador y sus bidones de 20 L.
-export function textoDetalle(lineas) {
+// usarEntregado=false (pedido no entregado): muestra lo pedido.
+export function textoDetalle(lineas, usarEntregado = true) {
   const cuenta = new Map();
   const sumar = (clave, n) => { if (n > 0) cuenta.set(clave, (cuenta.get(clave) || 0) + n); };
   for (const l of lineas || []) {
-    const n = Number(l.cantidad_entregada ?? l.cantidad_solicitada) || 0;
+    const n = Number((usarEntregado ? l.cantidad_entregada : null) ?? l.cantidad_solicitada) || 0;
     const nombre = l.producto_nombre || `Producto ${l.producto_id}`;
     const litros = /(\d+)\s*l\b/i.exec(nombre);
     if (/^bid[oó]n/i.test(nombre) && litros) { sumar(`${litros[1]}L${/nuevo/i.test(nombre) ? ' nuevo' : ''}`, n); continue; }
