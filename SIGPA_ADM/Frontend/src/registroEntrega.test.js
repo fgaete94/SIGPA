@@ -34,3 +34,10 @@ test('retraso entre marcado y recibido', () => {
   assert.equal(retrasoMinutos('2026-12-04T15:00:00Z', '2026-12-04T15:30:00Z'), 30);
   assert.equal(retrasoMinutos(null, '2026-12-04T15:30:00Z'), 0);
 });
+
+test('misma dirección del cliente (para "Usar esta ubicación")', async () => {
+  const { mismaDireccion } = await import('./reparto.js');
+  assert.equal(mismaDireccion(null, 'Av. Borgoño 123'), true);
+  assert.equal(mismaDireccion('av borgoño 123', 'Av. Borgoño 123'), true);
+  assert.equal(mismaDireccion('Libertad 900, oficina', 'Av. Borgoño 123'), false);
+});

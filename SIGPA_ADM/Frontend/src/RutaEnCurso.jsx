@@ -146,7 +146,7 @@ function RegistroParada({ parada: p, onActualizar }) {
     {horas}
     {gps && <> · {distancia == null ? 'GPS registrado (el cliente no tiene punto)' : `a ${textoDistancia(distancia)} del punto del cliente`}{p.entrega_precision_m != null && ` (±${p.entrega_precision_m} m)`}</>}
     {p.comentario_entrega && <> · <em>“{p.comentario_entrega}”</em></>}
-    {lejos && p.cliente_id && <span className="no-print"> · {paso === null ? <button className="enlace" onClick={() => setPaso('confirmar')}>Usar esta ubicación para el cliente</button>
+    {lejos && p.cliente_id && p.usaDireccionCliente && <span className="no-print"> · {paso === null ? <button className="enlace" onClick={() => setPaso('confirmar')}>Usar esta ubicación para el cliente</button>
       : paso === 'confirmar' ? <>¿Reemplazar las coordenadas del cliente? <button className="enlace" onClick={usar}>Sí</button> <button className="enlace" onClick={() => setPaso(null)}>No</button></>
       : paso === 'guardando' ? 'Guardando…' : paso === 'listo' ? 'Ubicación del cliente actualizada.' : paso.slice(6)}</span>}
   </small>;

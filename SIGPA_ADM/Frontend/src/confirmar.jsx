@@ -8,7 +8,8 @@ export function confirmar(mensaje, { titulo = 'Confirmar', aceptar = 'Aceptar', 
     const nodo = document.createElement('div');
     document.body.appendChild(nodo);
     const raiz = createRoot(nodo);
-    const cerrar = valor => { raiz.unmount(); nodo.remove(); resolve(valor); };
+    let cerrado = false;
+    const cerrar = valor => { if (cerrado) return; cerrado = true; raiz.unmount(); nodo.remove(); resolve(valor); };
     raiz.render(<Confirmacion titulo={titulo} mensaje={mensaje} aceptar={aceptar} cancelar={cancelar} peligro={peligro} onRespuesta={cerrar}/>);
   });
 }
