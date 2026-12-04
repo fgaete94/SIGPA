@@ -53,6 +53,8 @@ class CargaCombustible(Base):
     cargo: Mapped[bool] = mapped_column(Boolean, nullable=False)
     monto: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
     medio_pago: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Foto de la boleta en el bucket "boletas", opcional.
+    foto_path: Mapped[str | None] = mapped_column(String, nullable=True)
     creado_en: Mapped[datetime] = mapped_column(
         DateTime(timezone=False), nullable=False, server_default=func.now()
     )

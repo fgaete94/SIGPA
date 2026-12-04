@@ -1,16 +1,41 @@
 // Registro de cada entrega (comentario, hora del celular y GPS) y la carga de cada vuelta.
 // Lo puro va primero (con pruebas en registroEntrega.test.js); lo del navegador, al final.
 
-// "39 × 20L · 17 × 12L": lo que hay que cargar para una vuelta (lo pedido, de mayor a menor cantidad).
+// Formatos del bidón de 20 L (se elige en la ficha del cliente): PET el normal, Torre y POLI el de constructoras.
+export const FORMATOS_BIDON = [['pet', 'PET (normal)'], ['torre', 'Torre'], ['poli', 'POLI (constructoras)']];
+const ETIQUETA_FORMATO = { pet: 'PET', torre: 'Torre', poli: 'POLI' };
+
+// Cuántos bidones de 20 L trae una línea: los "20L" y los de las promos ("+ 1 Bidón", "+ 2 Bidones").
+function bidones20(nombre) {
+  if (/20\s*l\b/i.test(nombre)) return 1;
+  const promo = /\+\s*(\d+)\s*bid[oó]n/i.exec(nombre);
+  return promo ? Number(promo[1]) : 0;
+}
+const corto = nombre => nombre.replace(/^Bid[oó]n\s+/i, '').replace(/^Promo\s+/i, '');
+
+// "15 PET · 10 POLI · 3 Torre · 4 × 12L Recarga": lo que hay que cargar para una vuelta (lo pedido). Los bidones
+// de 20 L se cuentan por el formato del cliente (parada.formato_bidon, PET si no tiene); el resto, por producto.
 export function cargaPorProducto(paradas) {
-  const total = new Map();
+  const formatos = new Map();
+  const otros = new Map();
   for (const p of paradas || []) {
+    const formato = ETIQUETA_FORMATO[p.formato_bidon] || 'PET';
     for (const l of p.lineas || []) {
+      const n = Number(l.cantidad_solicitada) || 0;
       const nombre = l.producto_nombre || `Producto ${l.producto_id}`;
-      total.set(nombre, (total.get(nombre) || 0) + (Number(l.cantidad_solicitada) || 0));
+      const b = bidones20(nombre);
+      if (b) formatos.set(formato, (formatos.get(formato) || 0) + b * n);
+      // Las promos además llevan el dispensador.
+      if (!b || !/20\s*l\b/i.test(nombre)) {
+        const otro = b ? nombre.replace(/\s*\+.*$/, '') : nombre;
+        otros.set(corto(otro), (otros.get(corto(otro)) || 0) + n);
+      }
     }
   }
-  return [...total].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([nombre, n]) => `${n} × ${nombre}`).join(' · ');
+  const orden = ['PET', 'POLI', 'Torre'];
+  const textoFormatos = [...formatos].filter(([, n]) => n > 0).sort((a, b) => orden.indexOf(a[0]) - orden.indexOf(b[0])).map(([f, n]) => `${n} ${f}`);
+  const textoOtros = [...otros].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([nombre, n]) => `${n} × ${nombre}`);
+  return [...textoFormatos, ...textoOtros].join(' · ');
 }
 
 // Distancia en metros entre dos puntos {latitud, longitud} (fórmula del haversine).

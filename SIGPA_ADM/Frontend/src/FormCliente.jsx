@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from './api';
 import { DIAS_REPARTO, cambiosCliente, clienteForm, elegirComuna, nuevoCliente, sectoresDeComuna } from './clientes';
 import { enlaceMapa } from './planificacion';
+import { FORMATOS_BIDON } from './registroEntrega';
 import { rutaSugerencia, textoSugerencia } from './sugerenciaDia';
 
 const nombreCompleto = c => [c.nombre, c.apellido_paterno, c.apellido_materno].filter(Boolean).join(' ');
@@ -83,6 +84,7 @@ export default function FormCliente({ cliente, clientes, onClose, onSaved }) {
           )}
         </span>}
       </label>
+      <label>Bidón de 20 L<select value={form.formato_bidon} onChange={e => set('formato_bidon', e.target.value)}>{FORMATOS_BIDON.map(([valor, texto]) => <option key={valor} value={valor}>{texto}</option>)}</select></label>
       <label>Tipo de cliente<select value={form.tipo_cliente_id} onChange={e => set('tipo_cliente_id', e.target.value)}><option value="">Sin asignar</option>{actual(tipos, cliente?.tipo_cliente_id, cliente?.tipo_cliente_nombre || `Tipo ${cliente?.tipo_cliente_id}`)}{tipos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}</select></label>
     </div>
     <h3 className="grupo-form">Estado y mensajes</h3>

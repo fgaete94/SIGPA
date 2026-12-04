@@ -29,6 +29,7 @@ export function clienteForm(c = {}) {
     ...Object.fromEntries(TEXTO.map(k => [k, c[k] ?? ''])),
     ...Object.fromEntries(IDS.map(k => [k, c[k] == null ? '' : String(c[k])])),
     dia_reparto: c.dia_reparto ?? '', activo: c.activo !== false, opt_out_whatsapp: !!c.opt_out_whatsapp,
+    formato_bidon: c.formato_bidon || 'pet',
     coordenadas: c.latitud != null && c.longitud != null ? `${c.latitud}, ${c.longitud}` : '',
   };
 }
@@ -38,6 +39,7 @@ function leerForm(form, telefonoActual) {
     ...Object.fromEntries(TEXTO.map(k => [k, form[k].trim() || null])),
     ...Object.fromEntries(IDS.map(k => [k, form[k] === '' ? null : Number(form[k])])),
     dia_reparto: form.dia_reparto || null, activo: form.activo, opt_out_whatsapp: form.opt_out_whatsapp,
+    formato_bidon: form.formato_bidon || 'pet',
   };
   for (const [k, mensaje] of Object.entries(OBLIGATORIOS)) if (!valores[k]) return { error: mensaje };
   // Opcionales: vacías, el servicio de rutas ubica al cliente por su dirección.
@@ -72,7 +74,7 @@ export function nuevoCliente(form, clientes = []) {
 export function cambiosCliente(original, form, clientes = []) {
   const { valores: nuevo, aviso, error } = leerForm(form, original.telefono);
   if (error) return { error };
-  const cambios = Object.fromEntries(Object.entries(nuevo).filter(([k, v]) => v !== (original[k] ?? (typeof v === 'boolean' ? false : null))));
+  const cambios = Object.fromEntries(Object.entries(nuevo).filter(([k, v]) => v !== (original[k] ?? (k === 'formato_bidon' ? 'pet' : typeof v === 'boolean' ? false : null))));
   if (!cambios.telefono) return { cambios };
   const otro = telefonoRepetido(cambios.telefono, clientes, original.id);
   if (otro) return repetido(otro);

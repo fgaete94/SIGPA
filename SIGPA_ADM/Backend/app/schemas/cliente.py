@@ -24,6 +24,9 @@ class SectorOut(BaseModel):
     comuna_id: int
     comuna_nombre: str
 
+FormatoBidon = Literal["pet", "torre", "poli"]
+
+
 class ClienteOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -41,6 +44,7 @@ class ClienteOut(BaseModel):
     dia_reparto: DiaSemana | None = None
     activo: bool
     opt_out_whatsapp: bool
+    formato_bidon: FormatoBidon = "pet"
     latitud: float | None = None
     longitud: float | None = None
 
@@ -68,6 +72,7 @@ class ClienteCreate(BaseModel):
     dia_reparto: DiaSemana | None = None
     activo: bool = True
     opt_out_whatsapp: bool = False
+    formato_bidon: FormatoBidon = "pet"
     latitud: float | None = None
     longitud: float | None = None
 
@@ -84,6 +89,7 @@ class ClienteUpdate(BaseModel):
     dia_reparto: DiaSemana | None = None
     activo: bool | None = None
     opt_out_whatsapp: bool | None = None
+    formato_bidon: FormatoBidon | None = None
     latitud: float | None = None
     longitud: float | None = None
 

@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cargaPorProducto, datosRegistro, distanciaMetros, retrasoMinutos, textoDistancia } from './registroEntrega.js';
 
-test('carga por producto suma lo pedido en la vuelta', () => {
+test('carga por vuelta: bidones de 20 L por formato del cliente y el resto por producto', () => {
   const paradas = [
-    { lineas: [{ producto_nombre: '20L', cantidad_solicitada: 3 }, { producto_nombre: '12L', cantidad_solicitada: 1 }] },
-    { lineas: [{ producto_nombre: '20L', cantidad_solicitada: 2 }] },
-    { lineas: [] },
+    { formato_bidon: 'pet', lineas: [{ producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 3 }, { producto_nombre: 'Bidón 12L Recarga', cantidad_solicitada: 1 }] },
+    { formato_bidon: 'poli', lineas: [{ producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 10 }] },
+    { formato_bidon: 'torre', lineas: [{ producto_nombre: 'Bidón 20L Nuevo', cantidad_solicitada: 3 }] },
+    { lineas: [{ producto_nombre: 'Promo Dispensador USB + 2 Bidones', cantidad_solicitada: 1 }] },
   ];
-  assert.equal(cargaPorProducto(paradas), '5 × 20L · 1 × 12L');
+  assert.equal(cargaPorProducto(paradas), '5 PET · 10 POLI · 3 Torre · 1 × 12L Recarga · 1 × Dispensador USB');
   assert.equal(cargaPorProducto([]), '');
 });
 
