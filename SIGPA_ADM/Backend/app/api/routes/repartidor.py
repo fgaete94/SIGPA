@@ -826,3 +826,131 @@ async def foto_del_gasto(id: int, authorization: str | None = Header(None)):
         media_type=respuesta.headers.get("content-type", "image/jpeg"),
         headers={"Cache-Control": "private, max-age=3600"},
     )
+
+
+# ---------- Venta en la calle ----------
+
+NOMBRE_VENTA_CALLE = "Venta en la calle"
+
+
+class LineaVentaIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    producto_id: int
+    cantidad: int = Field(gt=0, le=999)
+
+
+class VentaCalleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lineas: list[LineaVentaIn] = Field(min_length=1, max_length=30)
+    medio_pago: Literal["efectivo", "transferencia"]
+    # Opcionales: con teléfono se asocia al cliente que ya lo tenga, o se crea uno nuevo.
+    nombre: str | None = Field(default=None, max_length=150)
+    telefono: str | None = Field(default=None, max_length=30)
+    comentario: str | None = Field(default=None, max_length=250)
+    marcado_en: datetime | None = None
+    latitud: float | None = Field(default=None, ge=-90, le=90)
+    longitud: float | None = Field(default=None, ge=-180, le=180)
+    precision_m: float | None = Field(default=None, ge=0, le=100_000)
+
+
+class VentaCalleOut(BaseModel):
+    pedido_id: int
+    cliente_id: int
+    cliente_nombre: str
+    cliente_nuevo: bool
+    total: float
+
+
+async def _cliente_de_la_venta(session: AsyncSession, datos: VentaCalleIn) -> tuple[Cliente, bool]:
+    from app.services.cliente_lookup import buscar_clientes_por_telefono, normalizar_telefono
+
+    nombre = (datos.nombre or "").strip()
+    telefono = normalizar_telefono(datos.telefono)
+    if telefono:
+        existentes = await buscar_clientes_por_telefono(session, telefono)
+        if existentes:
+            return existentes[0], False
+        cliente = Cliente(nombre=nombre or "Cliente venta en la calle", telefono=telefono)
+        session.add(cliente)
+        await session.flush()
+        return cliente, True
+    if nombre:
+        cliente = Cliente(nombre=nombre)
+        session.add(cliente)
+        await session.flush()
+        return cliente, True
+    # Sin datos: todo va a un cliente genérico.
+    generico = (
+        await session.execute(
+            select(Cliente).where(Cliente.nombre == NOMBRE_VENTA_CALLE, Cliente.telefono.is_(None)).order_by(Cliente.id).limit(1)
+        )
+    ).scalar_one_or_none()
+    if generico is None:
+        generico = Cliente(nombre=NOMBRE_VENTA_CALLE)
+        session.add(generico)
+        await session.flush()
+        return generico, True
+    return generico, False
+
+
+@router_repartidor.post("/venta", response_model=VentaCalleOut, status_code=status.HTTP_201_CREATED)
+async def venta_en_la_calle(datos: VentaCalleIn, current_user: dict = Depends(require_repartidor)):
+    """Una venta que salió en la calle: queda como pedido ya entregado del repartidor, con su
+    hora, GPS y medio de pago (suma en la venta del día y, si es transferencia, en Por cobrar)."""
+    ids = [l.producto_id for l in datos.lineas]
+    if len(ids) != len(set(ids)):
+        raise HTTPException(status_code=422, detail="Un producto aparece más de una vez.")
+    async with SessionLocal() as session:
+        repartidor = await _repartidor_actual(session, current_user)
+        productos = {p.id: p for p in (await session.execute(select(Producto).where(Producto.id.in_(ids)))).scalars()}
+        faltan = sorted(set(ids) - set(productos))
+        if faltan:
+            raise HTTPException(status_code=404, detail=f"Producto(s) no encontrado(s): {faltan}")
+        cliente, nuevo = await _cliente_de_la_venta(session, datos)
+        detalles = [
+            DetallePedido(
+                producto_id=l.producto_id,
+                cantidad_solicitada=l.cantidad,
+                cantidad_entregada=l.cantidad,
+                precio_unitario=float(productos[l.producto_id].precio_unitario),
+            )
+            for l in datos.lineas
+        ]
+        pedido = Pedido(
+            cliente_id=cliente.id,
+            estado=EstadoPedido.ENTREGADO,
+            total=0,
+            repartidor_id=repartidor.id,
+            detalles=detalles,
+            latitud=datos.latitud,
+            longitud=datos.longitud,
+        )
+        cerrar_entrega(pedido)
+        pedido.medio_pago = datos.medio_pago
+        texto = (datos.comentario or "").strip()
+        _guardar_registro(
+            pedido,
+            ResultadoParadaRequest(
+                resultado="entregado",
+                medio_pago=datos.medio_pago,
+                comentario=f"{NOMBRE_VENTA_CALLE}: {texto}" if texto else NOMBRE_VENTA_CALLE,
+                marcado_en=datos.marcado_en,
+                latitud=datos.latitud,
+                longitud=datos.longitud,
+                precision_m=datos.precision_m,
+            ),
+        )
+        session.add(pedido)
+        await session.commit()
+        salida = VentaCalleOut(
+            pedido_id=pedido.id, cliente_id=cliente.id, cliente_nombre=cliente.nombre, cliente_nuevo=nuevo, total=pedido.total
+        )
+    await registrar_auditoria(
+        usuario=current_user.get("email"),
+        entidad="pedido",
+        entidad_id=salida.pedido_id,
+        accion="venta_en_la_calle",
+        antes=None,
+        despues={"cliente_id": salida.cliente_id, "total": salida.total, "medio_pago": datos.medio_pago},
+    )
+    return salida
