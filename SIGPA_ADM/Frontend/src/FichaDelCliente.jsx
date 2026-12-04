@@ -4,6 +4,8 @@ import { DIAS_REPARTO } from './clientes';
 import { ETIQUETA_ESTADO } from './estados';
 import { fechaCorta } from './fechas';
 import { resumenCliente, textoTipo } from './fichaCliente';
+import CondicionesEmpresa from './CondicionesEmpresa';
+import { esEmpresa } from './empresas';
 
 const dinero = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
 const nombre = c => [c.nombre, c.apellido_paterno, c.apellido_materno].filter(Boolean).join(' ');
@@ -61,6 +63,8 @@ export default function FichaDelCliente({ clienteId, onClose, onVerPedido, onEdi
         {r.cancelados > 0 && ` ${r.cancelados === 1 ? '1 cancelado' : `${r.cancelados} cancelados`}.`}
         {' '}"Comprado" suma solo lo entregado.
       </p>
+
+      {esEmpresa(cliente.tipo_cliente_nombre) && <CondicionesEmpresa clienteId={cliente.id}/>}
 
       <h3>Historial de pedidos</h3>
       {r.cantidad > 0 ? <div className="table"><table className="tabla-movil">

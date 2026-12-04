@@ -28,6 +28,7 @@ from app.models.producto import Producto
 from app.models.repartidor import CargaCombustible, CierreRuta, GastoOperacional, IntentoNoEntregado, Repartidor
 from app.schemas.pedido import DetallePedidoLineaOut, LineaEntregaRequest
 from app.services.auditoria_service import construir_snapshot, registrar_auditoria
+from app.services.empresas import ids_tipo_empresa, llenos_entregados, precios_del_cliente
 from app.services.entrega import ZONA_HORARIA, cerrar_entrega, dia_chile, hoy_chile, total_pedido
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,10 @@ class ParadaOut(BaseModel):
     cliente_telefono: str | None
     # Formato del bidón de 20 L del cliente (pet, torre, poli): para saber qué cargar.
     formato_bidon: str = "pet"
+    # Empresa: al entregar se informan los bidones vacíos recibidos.
+    es_empresa: bool = False
+    bidones_llenos: int | None = None
+    bidones_vacios: int | None = None
     direccion: str | None
     latitud: float | None
     longitud: float | None
@@ -93,6 +98,8 @@ class ResultadoParadaRequest(BaseModel):
     extras: list["ProductoExtraRequest"] | None = None
     # Comentario corto opcional del repartidor.
     comentario: str | None = Field(default=None, max_length=300)
+    # Empresas: bidones vacíos de 20 L recibidos. Sin dato se asume uno por cada lleno dejado.
+    vacios_devueltos: int | None = Field(default=None, ge=0, le=1000)
     # Cuándo apretó el botón según el celular (puede llegar más tarde si no había señal).
     marcado_en: datetime | None = None
     # Dónde estaba el celular al marcar (GPS), si dio permiso.
@@ -161,7 +168,7 @@ def _nombre_cliente(cliente: Cliente | None) -> str | None:
     return " ".join(p for p in (cliente.nombre, cliente.apellido_paterno, cliente.apellido_materno) if p)
 
 
-def _parada_out(pedido: Pedido) -> ParadaOut:
+def _parada_out(pedido: Pedido, empresas: set[int] | frozenset = frozenset()) -> ParadaOut:
     cliente = pedido.cliente
     return ParadaOut(
         id=pedido.id,
@@ -171,6 +178,9 @@ def _parada_out(pedido: Pedido) -> ParadaOut:
         cliente_nombre=_nombre_cliente(cliente),
         cliente_telefono=cliente.telefono if cliente else None,
         formato_bidon=(cliente.formato_bidon if cliente else None) or "pet",
+        es_empresa=bool(cliente and cliente.tipo_cliente_id in empresas),
+        bidones_llenos=pedido.bidones_llenos,
+        bidones_vacios=pedido.bidones_vacios,
         direccion=pedido.direccion_despacho or (cliente.direccion if cliente else None),
         latitud=pedido.latitud,
         longitud=pedido.longitud,
@@ -337,7 +347,8 @@ async def ruta_del_repartidor(current_user: dict = Depends(require_repartidor)):
             )
             .order_by(Pedido.viaje.asc().nulls_last(), Pedido.orden_entrega, Pedido.id)
         )
-        paradas = [_parada_out(p) for p in result.scalars()]
+        empresas = await ids_tipo_empresa(session)
+        paradas = [_parada_out(p, empresas) for p in result.scalars()]
     return RutaRepartidorOut(repartidor=RepartidorNombreOut(nombre=repartidor.nombre), paradas=paradas)
 
 
@@ -360,6 +371,7 @@ async def _agregar_extras(session: AsyncSession, pedido: Pedido, extras: list[Pr
     faltantes = sorted(set(ids) - set(productos))
     if faltantes:
         raise HTTPException(status_code=404, detail=f"Producto(s) no encontrado(s): {faltantes}")
+    pactados = await precios_del_cliente(session, pedido.cliente_id)
     for extra in extras:
         producto = productos[extra.producto_id]
         pedido.detalles.append(
@@ -368,12 +380,14 @@ async def _agregar_extras(session: AsyncSession, pedido: Pedido, extras: list[Pr
                 producto=producto,
                 cantidad_solicitada=0,
                 cantidad_entregada=extra.cantidad,
-                precio_unitario=producto.precio_unitario,
+                precio_unitario=pactados.get(producto.id, producto.precio_unitario),
             )
         )
 
 
-async def _marcar_entregado(session: AsyncSession, pedido: Pedido, datos: ResultadoParadaRequest) -> None:
+async def _marcar_entregado(
+    session: AsyncSession, pedido: Pedido, datos: ResultadoParadaRequest, es_empresa: bool = False
+) -> None:
     if datos.medio_pago is None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Falta el método de pago.")
     detalles = {d.id: d for d in pedido.detalles}
@@ -396,6 +410,9 @@ async def _marcar_entregado(session: AsyncSession, pedido: Pedido, datos: Result
         detalles[i].cantidad_entregada = cantidad
     cerrar_entrega(pedido)
     pedido.medio_pago = datos.medio_pago
+    if es_empresa:
+        pedido.bidones_llenos = llenos_entregados(pedido)
+        pedido.bidones_vacios = pedido.bidones_llenos if datos.vacios_devueltos is None else datos.vacios_devueltos
 
 
 def _marcar_no_entregado(session: AsyncSession, pedido: Pedido, repartidor: Repartidor) -> None:
@@ -437,6 +454,8 @@ async def _deshacer_resultado(session: AsyncSession, pedido: Pedido) -> None:
     pedido.medio_pago = None
     pedido.resultado_en = None
     pedido.entrega_ajustada = False
+    pedido.bidones_llenos = None
+    pedido.bidones_vacios = None
     _limpiar_registro(pedido)
     # Si ya se había marcado como pagada, el nuevo resultado hay que cobrarlo de nuevo.
     pedido.pagado_en = None
@@ -498,6 +517,8 @@ async def registrar_resultado(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Esta parada no está en tu ruta.")
 
         snapshot_antes = construir_snapshot(pedido)
+        empresas = await ids_tipo_empresa(session)
+        es_empresa = bool(pedido.cliente and pedido.cliente.tipo_cliente_id in empresas)
         if datos.resultado is None:
             marcado_hoy = (
                 pedido.estado in ESTADOS_RESUELTOS
@@ -516,7 +537,7 @@ async def registrar_resultado(
                 detail="Esta parada ya está marcada. Usa Corregir si fue un error.",
             )
         elif datos.resultado == "entregado":
-            await _marcar_entregado(session, pedido, datos)
+            await _marcar_entregado(session, pedido, datos, es_empresa)
             _guardar_registro(pedido, datos)
         else:
             _marcar_no_entregado(session, pedido, repartidor)
@@ -532,7 +553,7 @@ async def registrar_resultado(
             antes=snapshot_antes,
             despues=construir_snapshot(pedido),
         )
-        return _parada_out(pedido)
+        return _parada_out(pedido, empresas)
 
 
 @router_repartidor.get("/combustible", response_model=list[CargaCombustibleOut])
@@ -958,12 +979,13 @@ async def venta_en_la_calle(datos: VentaCalleIn, current_user: dict = Depends(re
         if faltan:
             raise HTTPException(status_code=404, detail=f"Producto(s) no encontrado(s): {faltan}")
         cliente, nuevo = await _cliente_de_la_venta(session, datos)
+        pactados = await precios_del_cliente(session, cliente.id) if not nuevo else {}
         detalles = [
             DetallePedido(
                 producto_id=l.producto_id,
                 cantidad_solicitada=l.cantidad,
                 cantidad_entregada=l.cantidad,
-                precio_unitario=float(productos[l.producto_id].precio_unitario),
+                precio_unitario=pactados.get(l.producto_id, float(productos[l.producto_id].precio_unitario)),
             )
             for l in datos.lineas
         ]

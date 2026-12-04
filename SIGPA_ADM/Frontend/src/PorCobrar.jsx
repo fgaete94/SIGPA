@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
 import { agruparPorCliente, filtrarCobros } from './cobros';
 import { textoDetalle } from './registroEntrega';
+import { textoSaldo } from './empresas';
 import { aFecha, fechaCorta, horaCorta } from './fechas';
 
 const dinero = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -16,7 +17,7 @@ export default function PorCobrar() {
   const [aviso, setAviso] = useState('');
   const [ocupado, setOcupado] = useState(null);
   const cargar = useCallback(() => api(`/cobros?estado=${estado}`).then(c => { setCobros(c); setError(''); }).catch(e => setError(e.message)), [estado]);
-  useEffect(() => { setCobros(null); cargar(); }, [cargar]);
+  useEffect(() => { setCobros(null); if (estado !== 'bidones') cargar(); }, [cargar, estado]);
   const grupos = useMemo(() => filtrarCobros(agruparPorCliente(cobros), texto), [cobros, texto]);
   const totalGeneral = grupos.reduce((s, g) => s + g.total, 0);
 
@@ -35,9 +36,11 @@ export default function PorCobrar() {
       <div className="vistas-pedidos" role="group" aria-label="Qué cobros ver">
         <button type="button" aria-pressed={estado === 'pendientes'} onClick={() => setEstado('pendientes')}><span>Por cobrar</span></button>
         <button type="button" aria-pressed={estado === 'pagados'} onClick={() => setEstado('pagados')}><span>Pagados</span></button>
+        <button type="button" aria-pressed={estado === 'bidones'} onClick={() => setEstado('bidones')}><span>Bidones prestados</span></button>
       </div>
       <input aria-label="Buscar cliente" placeholder="Buscar nombre o teléfono…" value={texto} onChange={e => setTexto(e.target.value)}/>
     </div>
+    {estado === 'bidones' ? <BidonesPrestados texto={texto}/> : <>
     {error && <p role="alert" className="error">{error}</p>}
     {aviso && <p role="status" className="ok">{aviso}</p>}
     {!cobros && !error && <p role="status">Cargando…</p>}
@@ -62,5 +65,29 @@ export default function PorCobrar() {
         {g.pedidos.length > 1 && <button className="enlace" disabled={ocupado !== null} onClick={() => marcar(`p${p.id}`, [p.id], estado === 'pendientes', g.nombre)}>{ocupado === `p${p.id}` ? 'Guardando…' : estado === 'pendientes' ? 'Solo este' : 'Deshacer solo este'}</button>}
       </li>)}</ul>
     </article>)}
+    </>}
   </section>;
+}
+
+// Empresas con bidones de 20 L nuestros (o con vacíos de más), según lo que informa el repartidor al entregar.
+function BidonesPrestados({ texto }) {
+  const [lista, setLista] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api('/empresas/bidones').then(setLista).catch(e => setError(e.message)); }, []);
+  const filtro = texto.trim().toLowerCase();
+  const visibles = (lista || []).filter(e => !filtro || e.nombre.toLowerCase().includes(filtro) || (e.telefono || '').includes(filtro));
+  const total = visibles.reduce((s, e) => s + Math.max(0, e.saldo), 0);
+  if (error) return <p role="alert" className="error">{error}</p>;
+  if (!lista) return <p role="status">Cargando…</p>;
+  if (!visibles.length) return <p className="muted">Ninguna empresa tiene bidones prestados. Se cuentan desde que el repartidor informa los vacíos al entregar.</p>;
+  return <>
+    <p><strong>{visibles.length} {visibles.length === 1 ? 'empresa' : 'empresas'} · {total} {total === 1 ? 'bidón prestado' : 'bidones prestados'}</strong></p>
+    {visibles.map(e => <article key={e.cliente_id} className="cobro-cliente">
+      <header>
+        <div><h3>{e.nombre}</h3>{e.telefono && <small>Tel: {e.telefono}</small>}</div>
+        <strong className="cobro-monto">{textoSaldo(e.saldo)}</strong>
+      </header>
+    </article>)}
+    <p className="muted">Para ver el detalle o corregir el saldo, abre la ficha del cliente.</p>
+  </>;
 }

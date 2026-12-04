@@ -6,7 +6,7 @@ export const FORMATOS_BIDON = [['pet', 'PET (normal)'], ['torre', 'Torre'], ['po
 const ETIQUETA_FORMATO = { pet: 'PET', torre: 'Torre', poli: 'POLI' };
 
 // Cuántos bidones de 20 L trae una línea: los "20L" y los de las promos ("+ 1 Bidón", "+ 2 Bidones").
-function bidones20(nombre) {
+export function bidones20(nombre) {
   if (/20\s*l\b/i.test(nombre)) return 1;
   const promo = /\+\s*(\d+)\s*bid[oó]n/i.exec(nombre);
   return promo ? Number(promo[1]) : 0;
@@ -133,4 +133,12 @@ export function textoDetalle(lineas, usarEntregado = true) {
     if (!dispensador && !promo) sumar(nombre, n);
   }
   return [...cuenta].map(([clave, n]) => (/^\d+L/.test(clave) ? `${n}x${clave}` : `${n} ${clave}`)).join(' ');
+}
+
+// Bidones de 20 L que quedan en la entrega según el formulario del repartidor (empresas: control de vacíos).
+export function llenosDelForm(form) {
+  return (form || []).reduce((suma, l) => {
+    const n = /^\d{1,4}$/.test(String(l.entregada ?? '').trim()) ? Number(l.entregada) : 0;
+    return suma + n * bidones20(l.producto || '');
+  }, 0);
 }

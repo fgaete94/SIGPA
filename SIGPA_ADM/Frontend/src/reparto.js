@@ -94,7 +94,7 @@ export function estadoRuta(paradas, siguiente) {
 // cuerpo: lo que se envía a POST /repartidor/paradas/{id}/resultado ({ resultado, medio_pago, lineas }).
 export function paradaMarcada(parada, cuerpo, ahora = new Date()) {
   if (cuerpo.resultado === 'entregado') {
-    return { ...parada, estado: 'entregado', medio_pago: cuerpo.medio_pago ?? null, resultado_en: ahora.toISOString(), ...(cuerpo.comentario ? { comentario_entrega: cuerpo.comentario } : {}) };
+    return { ...parada, estado: 'entregado', medio_pago: cuerpo.medio_pago ?? null, resultado_en: ahora.toISOString(), ...(cuerpo.vacios_devueltos != null ? { bidones_vacios: cuerpo.vacios_devueltos } : {}), ...(cuerpo.comentario ? { comentario_entrega: cuerpo.comentario } : {}) };
   }
   if (cuerpo.resultado === 'no_entregado') {
     return { ...parada, estado: 'no_entregado', medio_pago: null, resultado_en: ahora.toISOString(), ...(cuerpo.comentario ? { comentario_entrega: cuerpo.comentario } : {}) };

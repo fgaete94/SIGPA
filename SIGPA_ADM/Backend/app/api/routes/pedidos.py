@@ -29,6 +29,7 @@ from app.schemas.pedido import (
 )
 from app.services.auditoria_service import construir_snapshot, registrar_auditoria
 from app.services.coordenadas_cliente import copiar_coordenadas_al_cliente, usa_direccion_del_cliente
+from app.services.empresas import precios_del_cliente
 from app.services.entrega import cerrar_entrega, hoy_chile
 
 router = APIRouter(tags=["pedidos"], dependencies=[Depends(require_admin)])
@@ -313,10 +314,11 @@ async def crear_pedido(datos: PedidoCreate, current_user: dict = Depends(get_cur
                 detail=f"Producto(s) no encontrado(s): {faltantes}",
             )
 
+        pactados = await precios_del_cliente(session, cliente.id)
         detalles = []
         total = 0.0
         for linea in datos.lineas:
-            precio_unitario = float(productos_por_id[linea.producto_id].precio_unitario)
+            precio_unitario = pactados.get(linea.producto_id, float(productos_por_id[linea.producto_id].precio_unitario))
             total += linea.cantidad_solicitada * precio_unitario
             detalles.append(
                 DetallePedido(
@@ -437,7 +439,12 @@ async def actualizar_pedido(
             if faltantes:
                 raise HTTPException(status_code=404, detail=f"Producto(s) no encontrado(s): {faltantes}")
 
-            precio_pactado = {detalle.producto_id: float(detalle.precio_unitario) for detalle in pedido.detalles}
+            # Lo ya pactado en el pedido se respeta; un producto nuevo toma el precio del cliente
+            # (si tiene uno propio) o el normal.
+            precio_pactado = {
+                **await precios_del_cliente(session, pedido.cliente_id),
+                **{detalle.producto_id: float(detalle.precio_unitario) for detalle in pedido.detalles},
+            }
             pedido.detalles = [
                 DetallePedido(
                     producto_id=linea.producto_id,

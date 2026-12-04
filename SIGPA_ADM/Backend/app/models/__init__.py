@@ -6,6 +6,7 @@ al hacer create_all() o al generar migraciones con Alembic.
 from app.models.auditoria import Auditoria
 from app.models.borrador_pedido import BorradorPedido
 from app.models.cliente import Cliente
+from app.models.cliente_precio_especial import ClientePrecioEspecial
 from app.models.cliente_producto_habitual import ClienteProductoHabitual
 from app.models.comuna import Comuna
 from app.models.conversacion_bot import ConversacionBot
@@ -23,6 +24,7 @@ __all__ = [
     "BorradorPedido",
     "CargaCombustible",
     "Cliente",
+    "ClientePrecioEspecial",
     "ClienteProductoHabitual",
     "Comuna",
     "ConversacionBot",

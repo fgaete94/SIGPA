@@ -56,6 +56,9 @@ class Pedido(Base):
     # Registro de la entrega desde el celular: comentario opcional, cuándo se apretó el botón
     # (marcado_en, hora del celular; resultado_en es cuándo llegó al servidor) y dónde estaba (GPS).
     comentario_entrega: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Empresas: bidones de 20 L dejados y vacíos recibidos en la entrega (NULL si no se controla).
+    bidones_llenos: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bidones_vacios: Mapped[int | None] = mapped_column(Integer, nullable=True)
     marcado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
     entrega_latitud: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
     entrega_longitud: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
