@@ -1100,3 +1100,4 @@ button.peligro{background:#c0392b;border-color:#c0392b;color:#fff}
 .cobro-cliente ul{margin:8px 0 0;padding:0;list-style:none}
 .cobro-cliente li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-top:1px dashed var(--linea,#dde3ea);font-size:.92rem}
 .detalle-pedido{white-space:nowrap;font-size:.9rem}
+.cobro-pedido{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 22px}.cobro-id{color:var(--texto-2,#5b6675);min-width:52px}.cobro-monto{min-width:70px}
