@@ -54,3 +54,8 @@ test('detalle corto del pedido para Despachos', async () => {
   assert.equal(textoDetalle([{ producto_nombre: 'Promo Dispensador USB + 2 Bidones', cantidad_solicitada: 1 }, { producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 3, cantidad_entregada: 2 }]), '1 Usb 4x20L');
   assert.equal(textoDetalle([{ producto_nombre: 'Bidón 20L Nuevo', cantidad_solicitada: 2 }]), '2x20L nuevo');
 });
+
+test('la carga por vuelta del panel usa lineas_resumen del listado', async () => {
+  const { cargaPorProducto } = await import('./registroEntrega.js');
+  assert.match(cargaPorProducto([{ formato_bidon: 'poli', lineas_resumen: [{ producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 3 }] }]), /3 POLI/);
+});
