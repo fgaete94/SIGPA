@@ -15,8 +15,10 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import SessionLocal
 from app.core.security import require_admin
+from app.models.detalle_pedido import DetallePedido
 from app.models.enums import EstadoPedido
 from app.models.pedido import Pedido
+from app.schemas.pedido import LineaResumenOut
 from app.services.auditoria_service import construir_snapshot, registrar_auditoria
 
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -31,6 +33,8 @@ class CobroOut(BaseModel):
     entregado_en: datetime | None
     pagado_en: datetime | None
     pagado_por: str | None
+    # Lo que se está cobrando, para mostrarlo en corto (1x20L 1 Usb...).
+    lineas_resumen: list[LineaResumenOut] = []
 
 
 class MarcarPagoRequest(BaseModel):
@@ -53,6 +57,14 @@ def _cobro_out(p: Pedido) -> CobroOut:
         entregado_en=p.resultado_en,
         pagado_en=p.pagado_en,
         pagado_por=p.pagado_por,
+        lineas_resumen=[
+            LineaResumenOut(
+                producto_nombre=d.producto.nombre,
+                cantidad_solicitada=d.cantidad_solicitada,
+                cantidad_entregada=d.cantidad_entregada,
+            )
+            for d in p.detalles
+        ],
     )
 
 
@@ -64,7 +76,10 @@ def _por_transferencia():
 
 @router.get("", response_model=list[CobroOut])
 async def listar_cobros(estado: Literal["pendientes", "pagados"] = Query("pendientes")):
-    consulta = _por_transferencia().options(selectinload(Pedido.cliente))
+    consulta = _por_transferencia().options(
+        selectinload(Pedido.cliente),
+        selectinload(Pedido.detalles).selectinload(DetallePedido.producto),
+    )
     if estado == "pendientes":
         consulta = consulta.where(Pedido.pagado_en.is_(None)).order_by(Pedido.resultado_en)
     else:
@@ -80,7 +95,7 @@ async def marcar_pago(datos: MarcarPagoRequest, current_user: dict = Depends(req
     usuario = current_user.get("email")
     async with SessionLocal() as session:
         pedidos = (await session.execute(
-            _por_transferencia().where(Pedido.id.in_(ids)).options(selectinload(Pedido.cliente)).with_for_update(of=Pedido)
+            _por_transferencia().where(Pedido.id.in_(ids)).options(selectinload(Pedido.cliente), selectinload(Pedido.detalles).selectinload(DetallePedido.producto)).with_for_update(of=Pedido)
         )).scalars().all()
         faltan = sorted(set(ids) - {p.id for p in pedidos})
         if faltan:

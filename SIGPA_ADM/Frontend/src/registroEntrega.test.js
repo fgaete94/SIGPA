@@ -59,3 +59,8 @@ test('la carga por vuelta del panel usa lineas_resumen del listado', async () =>
   const { cargaPorProducto } = await import('./registroEntrega.js');
   assert.match(cargaPorProducto([{ formato_bidon: 'poli', lineas_resumen: [{ producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 3 }] }]), /3 POLI/);
 });
+
+test('pedido no entregado: el detalle muestra lo pedido', async () => {
+  const { textoDetalle } = await import('./registroEntrega.js');
+  assert.equal(textoDetalle([{ producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 2, cantidad_entregada: 0 }], false), '2x20L');
+});
