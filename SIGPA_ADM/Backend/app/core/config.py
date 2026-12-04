@@ -118,7 +118,10 @@ class Settings(BaseSettings):
     N8N_ROUTE_WEBHOOK_SECRET: str = ""
     N8N_ROUTE_TIMEOUT_SECONDS: float = 45
     # Máximo de pedidos por POST /rutas/planificar.
-    RUTA_MAX_PEDIDOS: int = 30
+    RUTA_MAX_PEDIDOS: int = 100
+    # OpenRouteService optimiza como máximo 50 puntos por llamada: con más
+    # pedidos la ruta se calcula por zonas (ver division_zonas).
+    RUTA_MAX_PUNTOS_POR_CALCULO: int = 50
     # Restricción de peso por viaje (ver ruta_service): capacidad del camión,
     # peso desde el cual el último viaje ya no termina en la casa del
     # despachador y máximo de viajes por planificación.

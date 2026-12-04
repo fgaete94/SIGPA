@@ -95,6 +95,7 @@ from app.models.pedido import Pedido
 from app.models.producto import Producto
 from app.services.auditoria_service import construir_snapshot
 from app.services.coordenadas_cliente import copiar_coordenadas_al_cliente
+from app.services.division_zonas import dividir_en_zonas, repartir_vueltas
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +107,10 @@ ESTADOS_PLANIFICABLES = (EstadoPedido.PENDIENTE, EstadoPedido.CONFIRMADO)
 
 # Acción registrada en auditoria por cada pedido de la ruta.
 ACCION_AUDITORIA = "planificar_ruta"
+# Ruta confirmada por la administración saltándose reglas de peso o de vueltas.
+ACCION_EXCEPCION = "confirmar_ruta_con_excepcion"
+# Problema de _problemas_viajes que bloquea aun con excepción (vueltas mal numeradas).
+PROBLEMA_NUMERACION = "los viajes no son consecutivos"
 
 # Evita dos planificaciones simultáneas (dos clics seguidos no deben llamar
 # dos veces a n8n). Como webhook_queue y draft_store, vale para un solo
@@ -217,16 +222,17 @@ def _verificar_pesos(pedido_ids: list[int], pesos: dict[int, int], sin_peso: dic
         )
 
 
-def _termina_en(viaje: int, ultimo: int, peso_kg: int | None) -> str:
+def _termina_en(viaje: int, ultimo: int, peso_kg: int | None, umbral_kg: int | None = None) -> str:
     """Dónde termina un viaje: "casa" solo el último, si hay al menos 2 viajes
     y su peso es ESTRICTAMENTE menor al umbral; en cualquier otro caso (o si
     el peso no se conoce) "planta"."""
-    if viaje == ultimo and ultimo >= 2 and peso_kg is not None and peso_kg < settings.RUTA_UMBRAL_CASA_KG:
+    umbral = settings.RUTA_UMBRAL_CASA_KG if umbral_kg is None else umbral_kg
+    if viaje == ultimo and ultimo >= 2 and peso_kg is not None and peso_kg < umbral:
         return "casa"
     return "planta"
 
 
-def _resumir_viajes(por_viaje: dict[int, list[int]], pesos: dict[int, int]) -> list[dict]:
+def _resumir_viajes(por_viaje: dict[int, list[int]], pesos: dict[int, int], umbral_kg: int | None = None) -> list[dict]:
     """Resumen por viaje con el peso recalculado con los pesos del backend
     (None si algún pedido del viaje no tiene peso calculable) y termina_en
     derivado con _termina_en."""
@@ -239,31 +245,37 @@ def _resumir_viajes(por_viaje: dict[int, list[int]], pesos: dict[int, int]) -> l
             {
                 "viaje": viaje,
                 "peso_kg": peso,
-                "termina_en": _termina_en(viaje, ultimo, peso),
+                "termina_en": _termina_en(viaje, ultimo, peso, umbral_kg),
                 "total_paradas": len(ids),
             }
         )
     return resumen
 
 
-def _problemas_viajes(por_viaje: dict[int, list[int]], pesos: dict[int, int]) -> list[str]:
+def _problemas_viajes(
+    por_viaje: dict[int, list[int]],
+    pesos: dict[int, int],
+    max_viajes: int | None = None,
+    exigir_ultimo_liviano: bool = True,
+) -> list[str]:
     """Reglas de reparto en viajes que valen para cualquier origen (n8n o el
     panel): numeración consecutiva 1..V con V <= RUTA_MAX_VIAJES, peso de cada
     viaje <= capacidad y el último viaje es el más liviano."""
     problemas: list[str] = []
+    maximo = settings.RUTA_MAX_VIAJES if max_viajes is None else max_viajes
     numeros = sorted(por_viaje)
     total = len(numeros)
     if numeros != list(range(1, total + 1)):
         problemas.append(f"los viajes no son consecutivos 1..{total}: {numeros}")
-    if total > settings.RUTA_MAX_VIAJES:
-        problemas.append(f"hay {total} viajes y el máximo es {settings.RUTA_MAX_VIAJES}")
+    if total > maximo:
+        problemas.append(f"hay {total} viajes y el máximo es {maximo}")
     peso_de = {n: sum(pesos.get(pid, 0) for pid in ids) for n, ids in por_viaje.items()}
     for n in numeros:
         if peso_de[n] > settings.RUTA_CAPACIDAD_KG:
             problemas.append(
                 f"viaje {n}: pesa {peso_de[n]} kg y la capacidad es {settings.RUTA_CAPACIDAD_KG} kg"
             )
-    if total >= 2 and numeros == list(range(1, total + 1)):
+    if exigir_ultimo_liviano and total >= 2 and numeros == list(range(1, total + 1)):
         if any(peso_de[n] < peso_de[total] for n in numeros[:-1]):
             problemas.append(f"el último viaje ({total}) debe ser el más liviano")
     return problemas
@@ -311,6 +323,8 @@ async def listar_pendientes() -> list[dict]:
             "requiere_revision": pedido.requiere_revision,
             "motivo_revision": pedido.motivo_revision,
             "peso_kg": pesos.get(pedido.id),
+            # Para agregarlo a mano a una vista previa ya calculada (POST /rutas/confirmar la valida).
+            "version": pedido.actualizado_en.isoformat(),
         }
         for pedido in pedidos
     ]
@@ -484,10 +498,15 @@ def _es_numero(valor) -> bool:
     return isinstance(valor, (int, float)) and not isinstance(valor, bool) and math.isfinite(valor)
 
 
-def _validar_respuesta(respuesta, enviados: list[int], pesos: dict[int, int]) -> tuple[list[dict], list[dict], list[dict]]:
+def _validar_respuesta(
+    respuesta, enviados: list[int], pesos: dict[int, int], umbral_kg: int | None = None, max_viajes: int | None = None
+) -> tuple[list[dict], list[dict], list[dict]]:
     """Valida la respuesta de n8n contra el contrato (ver docstring del
     módulo). Devuelve (ruta, sin_resolver, viajes) o lanza 502 con los
-    problemas. "viajes" es el resumen recalculado con los pesos del backend."""
+    problemas. "viajes" es el resumen recalculado con los pesos del backend.
+    umbral_kg y max_viajes: las reglas que se le enviaron a n8n en esta
+    llamada (por defecto las de la configuración; al calcular por zonas cambian)."""
+    umbral = settings.RUTA_UMBRAL_CASA_KG if umbral_kg is None else umbral_kg
     problemas: list[str] = []
     if not isinstance(respuesta, dict) or not isinstance(respuesta.get("ruta"), list):
         raise _error(status.HTTP_502_BAD_GATEWAY, "Respuesta inválida del servicio de rutas.", problemas=["falta la lista 'ruta'"])
@@ -569,8 +588,8 @@ def _validar_respuesta(respuesta, enviados: list[int], pesos: dict[int, int]) ->
             )
 
     # Numeración, capacidad y último viaje más liviano (pesos del backend).
-    problemas.extend(_problemas_viajes(por_viaje, pesos))
-    resumen = _resumir_viajes(por_viaje, pesos)
+    problemas.extend(_problemas_viajes(por_viaje, pesos, max_viajes))
+    resumen = _resumir_viajes(por_viaje, pesos, umbral)
     ultimo = len(declarados)
     for fila in resumen:
         numero, peso = fila["viaje"], fila["peso_kg"]
@@ -584,13 +603,11 @@ def _validar_respuesta(respuesta, enviados: list[int], pesos: dict[int, int]) ->
             problemas.append(f"viaje {numero}: solo el último viaje puede terminar en casa")
         elif termina == "casa" and ultimo < 2:
             problemas.append(f"viaje {numero}: un único viaje siempre termina en planta")
-        elif termina == "casa" and peso is not None and peso >= settings.RUTA_UMBRAL_CASA_KG:
-            problemas.append(
-                f"viaje {numero}: termina en casa con {peso} kg y el umbral es {settings.RUTA_UMBRAL_CASA_KG} kg"
-            )
+        elif termina == "casa" and peso is not None and peso >= umbral:
+            problemas.append(f"viaje {numero}: termina en casa con {peso} kg y el umbral es {umbral} kg")
         elif termina != fila["termina_en"]:
             problemas.append(
-                f"viaje {numero}: pesa {peso} kg (menos que el umbral de {settings.RUTA_UMBRAL_CASA_KG} kg) y debe terminar en casa"
+                f"viaje {numero}: pesa {peso} kg (menos que el umbral de {umbral} kg) y debe terminar en casa"
             )
     if problemas:
         logger.warning("[rutas] Respuesta de n8n inválida: %s", problemas)
@@ -664,9 +681,14 @@ async def _planificar(pedido_ids: list[int], usuario: str | None, vista_previa: 
     # Para detectar cambios hechos mientras se espera a n8n.
     leido_en = {pid: pedidos[pid].actualizado_en for pid in pedido_ids}
 
-    # 2. n8n (sin ninguna transacción abierta mientras se espera).
-    respuesta = await _llamar_n8n(paradas, reglas)
-    ruta, sin_resolver, viajes = _validar_respuesta(respuesta, pedido_ids, pesos)
+    # 2. n8n (sin ninguna transacción abierta mientras se espera). Con más de
+    # RUTA_MAX_PUNTOS_POR_CALCULO pedidos se calcula por zonas (ver _calcular_por_zonas).
+    grupos = dividir_en_zonas(paradas, settings.RUTA_MAX_PUNTOS_POR_CALCULO, settings.RUTA_CAPACIDAD_KG)
+    if len(grupos) == 1:
+        respuesta = await _llamar_n8n(paradas, reglas)
+        ruta, sin_resolver, viajes = _validar_respuesta(respuesta, pedido_ids, pesos)
+    else:
+        ruta, sin_resolver, viajes = await _calcular_por_zonas(grupos, pesos, reglas)
     motivos = {item["pedido_id"]: item["motivo"] for item in sin_resolver}
     ruta_por_id = {item["pedido_id"]: item for item in ruta}
 
@@ -677,14 +699,62 @@ async def _planificar(pedido_ids: list[int], usuario: str | None, vista_previa: 
         return _vista_previa(pedido_ids, pedidos, ruta_por_id, motivos, viajes)
 
     # 3. Persistencia en una sola transacción.
-    pedidos, fuera_de_solicitud = await _guardar_ruta(
+    pedidos, fuera_de_solicitud, desplazamiento = await _guardar_ruta(
         pedido_ids, ruta_por_id, motivos, usuario, leido_en,
         "El pedido {pid} cambió durante la planificación, reintenta",
     )
     logger.info(
         "[rutas] Ruta generada por %s: %s en ruta, %s sin resolver", usuario, len(ruta), len(sin_resolver)
     )
-    return _resultado(pedido_ids, pedidos, ruta_por_id, motivos, fuera_de_solicitud, viajes)
+    resultado = _resultado(
+        pedido_ids, pedidos, ruta_por_id, motivos, fuera_de_solicitud, _desplazar(viajes, desplazamiento)
+    )
+    return {**resultado, "vueltas_desde": desplazamiento + 1}
+
+
+async def _calcular_por_zonas(grupos: list[list[dict]], pesos: dict[int, int], reglas: dict):
+    """Una llamada a n8n por zona (OpenRouteService optimiza hasta 50 puntos y
+    3 vehículos por llamada), una después de otra. Cada zona recibe como
+    máximo las vueltas que le quedan sin quitarle su mínimo a las siguientes,
+    y se valida con las reglas que se le enviaron. Solo la última zona puede
+    terminar en la casa (a las demás se les manda umbral 1 kg: ningún viaje
+    pesa menos). Las vueltas se numeran seguidas: zona 1 = vueltas 1..a,
+    zona 2 = a+1..b. Si alguna llamada falla, no se guarda nada."""
+    capacidad, maximo = reglas["capacidad_kg"], reglas["max_viajes"]
+    pesos_grupo = [sum(p["peso_kg"] for p in g) for g in grupos]
+    minimas = repartir_vueltas(pesos_grupo, capacidad, maximo)
+    if minimas is None:
+        raise _error(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Con más de {settings.RUTA_MAX_PUNTOS_POR_CALCULO} pedidos la ruta se calcula por zonas, y repartidos "
+            f"por zona no caben en {maximo} vueltas. Saca algunos pedidos y calcúlalos en otra ruta.",
+            peso_por_zona_kg=pesos_grupo,
+            maximo_viajes=maximo,
+        )
+    ruta: list[dict] = []
+    sin_resolver: list[dict] = []
+    por_viaje: dict[int, list[int]] = {}
+    usadas = 0
+    for i, grupo in enumerate(grupos):
+        ultimo = i == len(grupos) - 1
+        reglas_zona = {
+            "capacidad_kg": capacidad,
+            "umbral_casa_kg": reglas["umbral_casa_kg"] if ultimo else 1,
+            "max_viajes": maximo - usadas - sum(minimas[i + 1:]),
+        }
+        ids = [p["pedido_id"] for p in grupo]
+        respuesta = await _llamar_n8n(grupo, reglas_zona)
+        ruta_zona, sin_zona, viajes_zona = _validar_respuesta(
+            respuesta, ids, pesos, reglas_zona["umbral_casa_kg"], reglas_zona["max_viajes"]
+        )
+        for item in ruta_zona:
+            item = {**item, "viaje": item["viaje"] + usadas}
+            ruta.append(item)
+            por_viaje.setdefault(item["viaje"], []).append(item["pedido_id"])
+        sin_resolver.extend(sin_zona)
+        usadas += len(viajes_zona)
+    logger.info("[rutas] Ruta calculada en %s zonas, %s vueltas", len(grupos), usadas)
+    return ruta, sin_resolver, _resumir_viajes(por_viaje, pesos)
 
 
 def _vista_previa(pedido_ids, pedidos, ruta_por_id, motivos, viajes) -> dict:
@@ -722,12 +792,19 @@ def _vista_previa(pedido_ids, pedidos, ruta_por_id, motivos, viajes) -> dict:
     }
 
 
-async def confirmar_ruta(paradas: list[dict], sin_resolver: list[dict], usuario: str | None) -> dict:
+async def confirmar_ruta(
+    paradas: list[dict], sin_resolver: list[dict], usuario: str | None, forzar: bool = False
+) -> dict:
     """Historia #87: guarda la ruta revisada en el panel, en el orden recibido
     (1 = primera parada), con las mismas reglas que planificar: todos quedan
     "confirmado", los de sin_resolver con su motivo y sin orden. Los pedidos
     que la ejecutiva sacó de la ruta no se envían y no se tocan. Si un pedido
-    cambió desde la vista previa (version distinta) no se guarda nada (409)."""
+    cambió desde la vista previa (version distinta) no se guarda nada (409).
+
+    forzar=True es la excepción de la administración: lo que se pasa del peso
+    o de las vueltas máximas no bloquea, se devuelve en "excepciones" y queda
+    en auditoria. Siguen bloqueando los pedidos sin peso calculable y las
+    vueltas mal numeradas."""
     pedido_ids = [p["pedido_id"] for p in paradas] + [s["pedido_id"] for s in sin_resolver]
     if not pedido_ids:
         raise _error(status.HTTP_422_UNPROCESSABLE_ENTITY, "No hay pedidos para confirmar.")
@@ -747,8 +824,19 @@ async def confirmar_ruta(paradas: list[dict], sin_resolver: list[dict], usuario:
         }
     async with SessionLocal() as session:
         pesos, sin_peso = await calcular_pesos(session, pedido_ids)
-    _verificar_pesos(pedido_ids, pesos, sin_peso)
-    problemas = _problemas_viajes(por_viaje, pesos)
+    excepciones: list[str] = []
+    try:
+        _verificar_pesos(pedido_ids, pesos, sin_peso)
+    except HTTPException as exc:
+        if not forzar or "sin_peso" in exc.detail:
+            raise
+        excepciones.append(exc.detail["mensaje"])
+    # En la vista previa la administración puede reordenar vueltas y, con más de 50
+    # pedidos, cada zona trae sus propias vueltas: el último ya no tiene que ser el más liviano.
+    problemas = _problemas_viajes(por_viaje, pesos, exigir_ultimo_liviano=False)
+    if forzar:
+        excepciones.extend(p for p in problemas if not p.startswith(PROBLEMA_NUMERACION))
+        problemas = [p for p in problemas if p.startswith(PROBLEMA_NUMERACION)]
     if problemas:
         raise _error(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -761,21 +849,37 @@ async def confirmar_ruta(paradas: list[dict], sin_resolver: list[dict], usuario:
     if _planificacion_en_curso.locked():
         raise _error(status.HTTP_409_CONFLICT, "Ya hay una planificación de ruta en curso. Espera a que termine.")
     async with _planificacion_en_curso:
-        pedidos, fuera_de_solicitud = await _guardar_ruta(
+        pedidos, fuera_de_solicitud, desplazamiento = await _guardar_ruta(
             pedido_ids, ruta_por_id, motivos, usuario, versiones,
             "El pedido {pid} cambió desde que se calculó la ruta. Vuelve a calcularla.",
+            excepciones=excepciones,
         )
     logger.info(
-        "[rutas] Ruta confirmada por %s desde la vista previa: %s en ruta, %s sin resolver",
-        usuario, len(paradas), len(sin_resolver),
+        "[rutas] Ruta confirmada por %s desde la vista previa: %s en ruta, %s sin resolver, excepciones: %s",
+        usuario, len(paradas), len(sin_resolver), excepciones,
     )
-    return _resultado(pedido_ids, pedidos, ruta_por_id, motivos, fuera_de_solicitud, viajes)
+    resultado = _resultado(
+        pedido_ids, pedidos, ruta_por_id, motivos, fuera_de_solicitud, _desplazar(viajes, desplazamiento)
+    )
+    return {**resultado, "excepciones": excepciones, "vueltas_desde": desplazamiento + 1}
 
 
-async def _guardar_ruta(pedido_ids, ruta_por_id, motivos, usuario, versiones, mensaje_cambio):
+def _desplazar(viajes: list[dict], desplazamiento: int) -> list[dict]:
+    return [{**v, "viaje": v["viaje"] + desplazamiento} for v in viajes]
+
+
+async def _guardar_ruta(pedido_ids, ruta_por_id, motivos, usuario, versiones, mensaje_cambio, excepciones=None):
     """Persistencia en una sola transacción (ver docstring del módulo).
     versiones: actualizado_en esperado de cada pedido; si alguno cambió no se
-    escribe nada. Devuelve (pedidos, confirmados con orden fuera de la solicitud)."""
+    escribe nada. Devuelve (pedidos, confirmados con orden fuera de la
+    solicitud, desplazamiento).
+
+    Las vueltas se numeran a continuación de la ruta que sigue en curso (los
+    "confirmado" y "en_despacho" con vuelta que no están en la solicitud): si
+    hay vueltas 1 y 2 sin entregar, la nueva ruta parte en la 3. Así dos
+    planificaciones del mismo día no se mezclan en el celular del repartidor.
+    ruta_por_id se actualiza con la vuelta definitiva; el desplazamiento es
+    cuánto se sumó."""
     ahora = datetime.utcnow()
     async with SessionLocal() as session:
         async with session.begin():
@@ -786,6 +890,17 @@ async def _guardar_ruta(pedido_ids, ruta_por_id, motivos, usuario, versiones, me
             for pid in pedido_ids:
                 if pedidos[pid].actualizado_en != versiones[pid]:
                     raise _error(status.HTTP_409_CONFLICT, mensaje_cambio.format(pid=pid))
+            desplazamiento = (
+                await session.execute(
+                    select(func.max(Pedido.viaje)).where(
+                        Pedido.estado.in_((EstadoPedido.CONFIRMADO, EstadoPedido.EN_DESPACHO)),
+                        Pedido.orden_entrega.is_not(None),
+                        Pedido.id.not_in(pedido_ids),
+                    )
+                )
+            ).scalar() or 0
+            for parada in ruta_por_id.values():
+                parada["viaje"] += desplazamiento
             for pid in pedido_ids:
                 pedido = pedidos[pid]
                 antes = construir_snapshot(pedido)
@@ -851,7 +966,18 @@ async def _guardar_ruta(pedido_ids, ruta_por_id, motivos, usuario, versiones, me
             fuera_de_solicitud = [
                 {"pedido_id": fila.id, "viaje": fila.viaje, "orden_entrega": fila.orden_entrega} for fila in result
             ]
-    return pedidos, fuera_de_solicitud
+            if excepciones:
+                session.add(
+                    Auditoria(
+                        usuario=usuario or "desconocido",
+                        entidad="ruta",
+                        entidad_id=min(pedido_ids),
+                        accion=ACCION_EXCEPCION,
+                        antes=None,
+                        despues={"pedido_ids": pedido_ids, "excepciones": excepciones},
+                    )
+                )
+    return pedidos, fuera_de_solicitud, desplazamiento
 
 
 def _posicion(ruta_por_id):
@@ -887,3 +1013,51 @@ def _resultado(pedido_ids, pedidos, ruta_por_id, motivos, fuera_de_solicitud, vi
         "pedidos_confirmados": len(pedido_ids),
         "confirmados_con_orden_fuera_de_solicitud": fuera_de_solicitud,
     }
+
+
+async def reordenar_viajes(orden: list[int], repartidor_id: int | None, usuario: str | None) -> dict:
+    """Renumera las vueltas de la ruta guardada ("confirmado" y "en_despacho"
+    con vuelta) según "orden": los números actuales en el orden nuevo. Los
+    números que se reparten son los mismos que había (si eran 1, 2 y 3, siguen
+    siendo 1, 2 y 3), así que no choca con las vueltas de otro repartidor. Con
+    repartidor_id solo se tocan las suyas. Las paradas dentro de cada vuelta
+    no cambian."""
+    filtro = [
+        Pedido.estado.in_((EstadoPedido.CONFIRMADO, EstadoPedido.EN_DESPACHO)),
+        Pedido.orden_entrega.is_not(None),
+        Pedido.viaje.is_not(None),
+    ]
+    if repartidor_id is not None:
+        filtro.append(Pedido.repartidor_id == repartidor_id)
+    ahora = datetime.utcnow()
+    async with SessionLocal() as session:
+        async with session.begin():
+            result = await session.execute(select(Pedido).where(*filtro).with_for_update())
+            pedidos = result.scalars().all()
+            actuales = sorted({p.viaje for p in pedidos})
+            if sorted(orden) != actuales or len(orden) != len(set(orden)):
+                raise _error(
+                    status.HTTP_409_CONFLICT,
+                    "Las vueltas cambiaron mientras las ordenabas. Actualiza la ruta y vuelve a intentarlo.",
+                    actuales=actuales,
+                )
+            nuevo = {viejo: actuales[i] for i, viejo in enumerate(orden)}
+            for pedido in pedidos:
+                if nuevo[pedido.viaje] == pedido.viaje:
+                    continue
+                antes = construir_snapshot(pedido)
+                pedido.viaje = nuevo[pedido.viaje]
+                pedido.actualizado_en = ahora
+                await session.flush()
+                session.add(
+                    Auditoria(
+                        usuario=usuario or "desconocido",
+                        entidad="pedido",
+                        entidad_id=pedido.id,
+                        accion="reordenar_vueltas",
+                        antes=antes,
+                        despues=construir_snapshot(pedido),
+                    )
+                )
+    logger.info("[rutas] %s reordenó las vueltas %s -> %s", usuario, orden, actuales)
+    return {"vueltas": [{"antes": viejo, "ahora": nuevo[viejo]} for viejo in orden]}

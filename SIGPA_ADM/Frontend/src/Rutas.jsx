@@ -8,7 +8,7 @@ import { fechaCorta as fecha } from './fechas';
 import { RUTA_MAX_PEDIDOS, alternarSeleccion, detallesErrorRuta, enlaceMapa, leerCoordenadas } from './planificacion';
 import { datosConfirmar, estadoVistaPrevia } from './vistaPrevia';
 import { LIMITE_SIN_UBICACION, desmarcarVisibles, enriquecerPendientes, filtrarPendientes, marcarVisibles, opcionesSeleccion, sinUbicacionEn } from './seleccionRuta';
-import { CAPACIDAD_KG, MAX_VIAJES, kilos, resumenPeso } from './viajes';
+import { CAPACIDAD_KG, MAX_VIAJES, kilos, pesoLibre, resumenPeso } from './viajes';
 import VistaPreviaRuta from './VistaPreviaRuta';
 
 // Pestaña Rutas: elegir pedidos (máx. RUTA_MAX_PEDIDOS), corregir la ubicación de los que n8n no pudo
@@ -33,6 +33,8 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
   const [vista, setVista] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [errorVista, setErrorVista] = useState(null);
+  // Excepción: confirmar una ruta que se pasa del peso o de las vueltas máximas.
+  const [forzar, setForzar] = useState(false);
   // A quién se le asigna cada ruta al confirmarla ({ [número de ruta]: repartidorId }). Es opcional:
   // también se puede asignar en "Ruta en curso".
   const [repartidores, setRepartidores] = useState([]);
@@ -47,12 +49,16 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
   // EP-04: el peso de lo marcado dice cuántos viajes hará el camión como mínimo (lo reparte n8n).
   const conPesos = lista.some(p => 'peso_kg' in p);
   const peso = resumenPeso(lista.filter(p => selected.includes(p.pedido_id)));
+  // Solo se puede marcar lo que el cálculo puede repartir: hasta RUTA_MAX_PEDIDOS y lo que cabe en las vueltas del día.
+  const libre = conPesos ? pesoLibre(peso.total) : Infinity;
+  const noCabe = p => conPesos && Number.isFinite(p.peso_kg) && p.peso_kg > libre;
   function marcar() {
-    const r = marcarVisibles(selected, visibles, RUTA_MAX_PEDIDOS);
+    const r = marcarVisibles(selected, visibles, RUTA_MAX_PEDIDOS, libre);
     setSelected(r.ids);
     setAviso([
       r.agregados === 1 ? 'Se marcó 1 pedido.' : `Se marcaron ${r.agregados} pedidos.`,
       r.sinCupo ? `${r.sinCupo} no caben: el máximo por planificación es ${RUTA_MAX_PEDIDOS}.` : '',
+      r.sinCarga ? `${r.sinCarga} no ${r.sinCarga === 1 ? 'cabe' : 'caben'} en el camión: ya se llenan las ${MAX_VIAJES} rutas del día (${kilos(CAPACIDAD_KG * MAX_VIAJES)}).` : '',
       r.porRevisar ? `${r.porRevisar} con la dirección por revisar ${r.porRevisar === 1 ? 'quedó' : 'quedaron'} fuera: corrige su ubicación primero.` : '',
       r.sinPeso ? `${r.sinPeso} sin peso calculable ${r.sinPeso === 1 ? 'quedó' : 'quedaron'} fuera: no se pueden planificar hasta que sus productos tengan peso.` : '',
     ].filter(Boolean).join(' '));
@@ -66,21 +72,23 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
     catch (e) { setError({ mensaje: e.message, detalles: detallesErrorRuta(e) }); onPlanificando(false); }
     finally { setPlanning(false); }
   }
-  function cerrarVista() { setVista(null); setErrorVista(null); onPlanificando(false); }
+  function cerrarVista() { setVista(null); setErrorVista(null); setForzar(false); onPlanificando(false); }
   async function confirmar() {
     setGuardando(true); setErrorVista(null);
     try {
-      const datos = datosConfirmar(vista);
+      const datos = datosConfirmar(vista, forzar);
       const respuesta = await api('/rutas/confirmar', { method: 'POST', body: JSON.stringify(datos) });
       // La ruta ya quedó guardada: si falla una asignación se avisa, sin volver atrás.
       const asignadas = [], sinAsignar = [];
+      // El backend numera a continuación de las rutas que siguen en curso: las asignaciones usan esos números.
+      const desde = (respuesta.vueltas_desde ?? 1) - 1;
       for (const a of asignacionesPorRepartidor(datos.paradas, eleccion)) {
         const nombre = repartidores.find(r => r.id === a.repartidor_id)?.nombre || `repartidor ${a.repartidor_id}`;
-        const texto = `${nombreRutas(a.rutas)} a ${nombre}`;
+        const texto = `${nombreRutas(a.rutas.map(n => (n == null ? n : n + desde)))} a ${nombre}`;
         try { await api('/rutas/asignar', { method: 'POST', body: JSON.stringify({ repartidor_id: a.repartidor_id, pedido_ids: a.pedido_ids }) }); asignadas.push(texto); }
         catch { sinAsignar.push(texto); }
       }
-      setResult({ ...respuesta, asignadas, sinAsignar });
+      setResult({ ...respuesta, asignadas, sinAsignar, desde });
       setEleccion({});
       setSelected([]); cerrarVista(); onActualizar();
     } catch (e) { setErrorVista({ mensaje: e.message, detalles: detallesErrorRuta(e) }); }
@@ -111,7 +119,7 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
       {sinUbicacionElegidos > LIMITE_SIN_UBICACION && <p className="notice">{sinUbicacionElegidos} de los pedidos marcados no tienen ubicación: el servicio de rutas tendría que buscarlos todos y podría no alcanzar a responder. Calcula en dos tandas o corrige primero algunas ubicaciones.</p>}
       {visibles.map(p => <div className="parada" key={p.pedido_id}>
         <div className="stop">
-          <input id={`pedido-${p.pedido_id}`} type="checkbox" disabled={planning || (lleno && !selected.includes(p.pedido_id))} checked={selected.includes(p.pedido_id)} onChange={e => setSelected(ids => alternarSeleccion(ids, p.pedido_id, e.target.checked))}/>
+          <input id={`pedido-${p.pedido_id}`} type="checkbox" disabled={planning || (!selected.includes(p.pedido_id) && (lleno || noCabe(p)))} title={!selected.includes(p.pedido_id) && noCabe(p) ? `No cabe: quedan ${kilos(Math.max(0, libre))} en las ${MAX_VIAJES} rutas del día` : undefined} checked={selected.includes(p.pedido_id)} onChange={e => setSelected(ids => alternarSeleccion(ids, p.pedido_id, e.target.checked))}/>
           <label htmlFor={`pedido-${p.pedido_id}`}>
             <strong>#{p.pedido_id} · {p.cliente_nombre}</strong>
             <span className="etiquetas"><span className={`badge ${p.estado}`}>{ETIQUETA_ESTADO[p.estado] || p.estado}</span>{p.requiere_revision && <span className="badge requiere-revision" title={p.motivo_revision || undefined}>Requiere revisión</span>}{p.motivo_revision_direccion ? <span className="badge revisar">Dirección por revisar</span> : p.sinUbicacion && <span className="badge sin-ubicacion" title="Al calcular, el servicio de rutas buscará la dirección en el mapa">Sin ubicación</span>}{p.peso_kg === null && <span className="badge revisar" title="Algún producto del pedido no tiene peso registrado">Sin peso</span>}</span>
@@ -138,10 +146,12 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
         <button className="primary" disabled={!selected.length || planning || busy || !!vista} onClick={calcular}>{planning ? 'Calculando… (puede tardar hasta 2 minutos)' : `Calcular ruta (${selected.length})`}</button>
       </div>
     </section>
-    {vista && <VistaPreviaRuta estado={vista} onCambiar={setVista} onCancelar={cerrarVista} onConfirmar={confirmar} onRecalcular={calcular} guardando={guardando} error={errorVista} repartidores={repartidores} eleccion={eleccion} onRepartidor={(clave, valor) => setEleccion(e => ({ ...e, [clave]: valor }))}/>}
+    {vista && <VistaPreviaRuta estado={vista} pendientes={lista} forzar={forzar} onForzar={setForzar} onCambiar={setVista} onCancelar={cerrarVista} onConfirmar={confirmar} onRecalcular={calcular} guardando={guardando} error={errorVista} repartidores={repartidores} eleccion={eleccion} onRepartidor={(clave, valor) => setEleccion(e => ({ ...e, [clave]: valor }))}/>}
     {result && <section className="no-print">
       <div className="title"><h2>Última planificación</h2><button onClick={() => setResult(null)}>Ocultar</button></div>
       <p role="status" className="ok">Se confirmaron {result.pedidos_confirmados} pedidos: {result.ruta.length}{result.viajes?.length > 1 ? ` en ${result.viajes.length} rutas` : ' en la ruta'}{result.sin_resolver?.length ? ` y ${result.sin_resolver.length} sin ubicación` : ''}.{result.ruta.length ? ' El orden quedó guardado y se ve en "Ruta en curso".' : ' Ninguno entró a la ruta: quedaron marcados para revisar su dirección.'}</p>
+      {result.desde > 0 && <p role="status" className="ok">Como ya había rutas en curso, estas quedaron a continuación: desde la Ruta {result.desde + 1}.</p>}
+      {result.excepciones?.length > 0 && <p role="status" className="notice">Confirmada como excepción: {result.excepciones.join(' ')}</p>}
       {result.asignadas?.length > 0 && <p role="status" className="ok">Asignada: {result.asignadas.join('; ')}. Cada repartidor ya ve su ruta en el celular.</p>}
       {result.sinAsignar?.length > 0 && <p role="alert" className="notice">La ruta quedó guardada, pero no se pudo asignar: {result.sinAsignar.join('; ')}. Asígnala en "Ruta en curso".</p>}
       {result.sin_resolver?.length > 0 && <div className="error"><h3>Pedidos sin ubicación resuelta</h3>{result.sin_resolver.map(p => <p key={p.pedido_id}>#{p.pedido_id} · {p.cliente_nombre}: {p.motivo}</p>)}<p>Quedaron confirmados pero fuera de la ruta. Aparecen en "Preparar ruta" como "Dirección por revisar": corrige su ubicación y vuelve a planificar.</p></div>}

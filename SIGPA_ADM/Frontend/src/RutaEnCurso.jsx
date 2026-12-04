@@ -72,6 +72,19 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
     onActualizar();
   }
 
+  // Cambiar el orden de las vueltas (por ejemplo, que la del centro salga primero): se guarda en el servidor.
+  const numeros = grupos.filter(g => g.viaje != null).map(g => g.viaje);
+  const [moviendo, setMoviendo] = useState(false);
+  async function moverVuelta(viaje, paso) {
+    const i = numeros.indexOf(viaje);
+    const orden = [...numeros];
+    [orden[i], orden[i + paso]] = [orden[i + paso], orden[i]];
+    setMoviendo(true); setResultado(null);
+    try { await api('/rutas/reordenar-viajes', { method: 'POST', body: JSON.stringify({ orden }) }); onActualizar(); }
+    catch (e) { setResultado({ listos: 0, fallidos: [e.message], nombre: 'las rutas', sale: false }); }
+    finally { setMoviendo(false); }
+  }
+
   return <section className="print-route curso-vista">
     <div className="title">
       <div><h2>Ruta en curso</h2><p className="muted">{paradas.length === 1 ? '1 parada' : `${paradas.length} paradas`}{contarViajes(grupos) > 1 && ` en ${contarViajes(grupos)} rutas`}{entregadas + noEntregadas > 0 && <strong aria-live="polite"> · {entregadas} {entregadas === 1 ? 'entregada' : 'entregadas'}{noEntregadas > 0 && `, ${noEntregadas} no ${noEntregadas === 1 ? 'entregada' : 'entregadas'}`}</strong>} · en el orden guardado al planificar</p></div>
@@ -92,7 +105,8 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
     {manual && <p className="notice">Orden cambiado solo para imprimir o enviar. No se guarda en el servidor: al actualizar los datos vuelve al orden planificado. <button className="no-print enlace" onClick={() => setParadas(guardadas)}>Volver al orden planificado</button></p>}
     {verMapa && paradas.length > 0 && <MapaRuta grupos={grupos} foco={foco} avance/>}
     {paradas.length > 0 && !porEntregar.length && <p role="status" className="ok">Ruta terminada: el repartidor marcó todas las paradas.</p>}
-    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)}/>)}
+    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)}
+      orden={numeros.length > 1 && v.viaje != null ? { primera: numeros[0] === v.viaje, ultima: numeros.at(-1) === v.viaje, moviendo, onSubir: () => moverVuelta(v.viaje, -1), onBajar: () => moverVuelta(v.viaje, 1) } : null}/>)}
     {!paradas.length && <p>No hay una ruta en curso. Selecciona pedidos en "Preparar ruta" y planifícala.</p>}
     {hoja && <HojaDeRuta paradas={hoja.paradas} viajes={hoja.viajes} ruta={hoja.ruta} clientes={clientes} productos={productos} onClose={() => setHoja(null)}/>}
     {sinUbicacion > 0 && <p className="notice no-print">{sinUbicacion === 1 ? '1 pedido confirmado quedó' : `${sinUbicacion} pedidos confirmados quedaron`} fuera de la ruta por dirección por revisar. Corrige su ubicación en "Preparar ruta" y vuelve a planificar.</p>}
@@ -149,7 +163,7 @@ function AsignarRepartidor({ grupos, onAsignada }) {
 }
 
 // Un viaje de la ruta en curso: encabezado y paradas, que se pueden reordenar arrastrando dentro del viaje.
-function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega }) {
+function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega, orden = null }) {
   const { paradas } = viaje;
   const { propsFila, propsManilla } = useArrastre(paradas.length, onMover);
   const porDespachar = despachables(paradas).length;
@@ -162,6 +176,10 @@ function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, 
     {(titulo || porDespachar > 0 || despachados > 0 || listas > 0) && <div className={`encabezado-ruta${titulo ? ' franja-curso' : ''}${terminada ? ' terminada' : ''}`} style={{ '--avance': `${paradas.length ? (listas / paradas.length) * 100 : 0}%` }}>
       {titulo && <span className="ruta-agua" aria-hidden="true"/>}
       {titulo && <h3 className="viaje-titulo">{titulo}<small>{listas} de {paradas.length} {paradas.length === 1 ? 'parada' : 'paradas'}</small></h3>}
+      {orden && <span className="orden-vuelta no-print">
+        <button disabled={orden.moviendo || orden.primera} aria-label={`Subir la ruta ${viaje.viaje}: sale antes`} title="Que salga antes" onClick={orden.onSubir}>↑</button>
+        <button disabled={orden.moviendo || orden.ultima} aria-label={`Bajar la ruta ${viaje.viaje}: sale después`} title="Que salga después" onClick={orden.onBajar}>↓</button>
+      </span>}
       {listas > 0 && <button className="no-print" aria-pressed={porEntrega} aria-label={`${porEntrega ? 'Ver orden planificado' : 'Ordenar por hora de entrega'}${delViaje}`} onClick={onPorEntrega}>{porEntrega ? 'Ver orden planificado' : 'Ordenar por hora de entrega'}</button>}
       {despachados > 0 && <button className="no-print" disabled={despachando !== null} aria-label={`Deshacer confirmación${delViaje}: ${despachados} ${despachados === 1 ? 'pedido' : 'pedidos'}`} onClick={() => onCambiarRuta('confirmado')}>{despachando === `${clave}:confirmado` ? 'Marcando…' : 'Deshacer confirmación'}</button>}
       {porDespachar > 0 && <button className="primary no-print" disabled={despachando !== null} aria-label={`Salió a reparto${delViaje}: ${porDespachar} ${porDespachar === 1 ? 'pedido' : 'pedidos'}`} onClick={() => onCambiarRuta('en_despacho')}>{despachando === `${clave}:en_despacho` ? 'Marcando…' : `Salió a reparto (${porDespachar})`}</button>}

@@ -35,19 +35,24 @@ export const filtrarPendientes = (lista, { dia = '', comuna = '' } = {}) =>
 // Marca los visibles sin pasar del máximo. Los que tienen la dirección por revisar se dejan fuera:
 // sin corregir su ubicación volverían a quedar sin resolver. Tampoco los sin peso calculable
 // (peso_kg null): el backend rechaza la ruta entera si va uno.
-export function marcarVisibles(seleccion, visibles, maximo) {
+// libreKg: kilos que todavía caben en las vueltas del día; lo que no cabe queda fuera (sinCarga).
+export function marcarVisibles(seleccion, visibles, maximo, libreKg = Infinity) {
   const ids = [...seleccion];
   let porRevisar = 0;
   let sinCupo = 0;
   let sinPeso = 0;
+  let sinCarga = 0;
+  let libre = libreKg;
   for (const p of visibles) {
     if (ids.includes(p.pedido_id)) continue;
     if (p.motivo_revision_direccion && p.sinUbicacion) { porRevisar += 1; continue; }
     if (p.peso_kg === null) { sinPeso += 1; continue; }
     if (ids.length >= maximo) { sinCupo += 1; continue; }
+    if ((p.peso_kg ?? 0) > libre) { sinCarga += 1; continue; }
+    libre -= p.peso_kg ?? 0;
     ids.push(p.pedido_id);
   }
-  return { ids, agregados: ids.length - seleccion.length, porRevisar, sinCupo, sinPeso };
+  return { ids, agregados: ids.length - seleccion.length, porRevisar, sinCupo, sinPeso, sinCarga };
 }
 
 export const desmarcarVisibles = (seleccion, visibles) => seleccion.filter(id => !visibles.some(p => p.pedido_id === id));
