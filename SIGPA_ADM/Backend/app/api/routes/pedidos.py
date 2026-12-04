@@ -15,6 +15,7 @@ from app.models.pedido import Pedido
 from app.models.producto import Producto
 from app.models.repartidor import IntentoNoEntregado
 from app.schemas.pedido import (
+    LineaResumenOut,
     CambiarEstadoRequest,
     CorregirCoordenadasRequest,
     DetallePedidoLineaOut,
@@ -189,7 +190,8 @@ async def listar_pedidos(
 ):
     async with SessionLocal() as session:
         query = select(Pedido).options(
-            selectinload(Pedido.cliente).selectinload(Cliente.comuna)
+            selectinload(Pedido.cliente).selectinload(Cliente.comuna),
+            selectinload(Pedido.detalles).selectinload(DetallePedido.producto),
             )
 
         if estado is not None:
@@ -211,7 +213,17 @@ async def listar_pedidos(
         result = await session.execute(query.order_by(Pedido.creado_en.desc()))
         pedidos = result.scalars().all()
 
-        return [_pedido_a_out(pedido) for pedido in pedidos]
+        return [
+            _pedido_a_out(pedido).model_copy(update={"lineas_resumen": [
+                LineaResumenOut(
+                    producto_nombre=d.producto.nombre,
+                    cantidad_solicitada=d.cantidad_solicitada,
+                    cantidad_entregada=d.cantidad_entregada,
+                )
+                for d in pedido.detalles
+            ]})
+            for pedido in pedidos
+        ]
 
 
 @router.get("/no-entregados-anteriores", response_model=list[PedidoOut])

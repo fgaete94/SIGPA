@@ -5,6 +5,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.enums import DiaSemana, EstadoPedido
 
 
+class LineaResumenOut(BaseModel):
+    producto_nombre: str
+    cantidad_solicitada: int
+    cantidad_entregada: int | None = None
+
+
 class PedidoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -38,6 +44,8 @@ class PedidoOut(BaseModel):
     # Pedido grande del bot que la ejecutiva debe revisar, y por qué.
     requiere_revision: bool = False
     motivo_revision: str | None = None
+    # Lo pedido, en corto, para la columna Detalle de Despachos (solo en el listado general).
+    lineas_resumen: list[LineaResumenOut] = []
 
 
 class DetallePedidoLineaOut(BaseModel):

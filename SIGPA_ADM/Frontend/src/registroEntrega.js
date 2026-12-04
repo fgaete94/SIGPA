@@ -20,7 +20,7 @@ export function cargaPorProducto(paradas) {
   const otros = new Map();
   for (const p of paradas || []) {
     const formato = ETIQUETA_FORMATO[p.formato_bidon] || 'PET';
-    for (const l of p.lineas || []) {
+    for (const l of p.lineas ?? p.lineas_resumen ?? []) {
       const n = Number(l.cantidad_solicitada) || 0;
       const nombre = l.producto_nombre || `Producto ${l.producto_id}`;
       const b = bidones20(nombre);
