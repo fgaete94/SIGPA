@@ -1078,3 +1078,24 @@ td.celda-acciones button+button{margin-left:6px}
 .aviso-sin-senal span{font-size:14px}
 .tarjeta-resultado .por-enviar{display:block;width:fit-content;margin-top:4px;padding:1px 9px;border-radius:999px;background:#fff1c2;color:#7a4b00;font-size:12px;font-weight:700}
 .aviso-rechazo p{margin:0 0 6px}
+
+/* Registro de entrega, carga por vuelta y cierre del repartidor */
+.carga-vuelta { display: block; font-size: .8rem; font-weight: 600; opacity: .9; margin-top: 2px; }
+.comentario-entrega { display: grid; gap: 4px; margin: 8px 0; font-size: .9rem; }
+.comentario-entrega input { width: 100%; }
+.comentario-hecho { display: block; font-weight: 400; font-style: italic; }
+.registro-parada { display: block; color: var(--muted, #5b6b7b); }
+.ventana-cierre h3 { margin: 14px 0 6px; font-size: 1rem; }
+.ventana-cierre textarea { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+.form-gasto { display: grid; gap: 8px; }
+.foto-boleta { text-align: center; cursor: pointer; }
+.ventana-confirmar{width:min(440px,100%)!important}
+.ventana-confirmar p{margin:8px 0 0;line-height:1.45}
+.ventana-confirmar .actions{margin-top:18px}
+button.peligro{background:#c0392b;border-color:#c0392b;color:#fff}
+.cobro-cliente{border:1px solid var(--linea,#dde3ea);border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}
+.cobro-cliente header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.cobro-cliente header>div{flex:1;min-width:160px}
+.cobro-cliente h3{margin:0}
+.cobro-cliente ul{margin:8px 0 0;padding:0;list-style:none}
+.cobro-cliente li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-top:1px dashed var(--linea,#dde3ea);font-size:.92rem}

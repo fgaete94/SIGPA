@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useCerrarAlSalir } from './cerrarAlSalir';
-import { api } from './api';
+import { api, apiBlob } from './api';
+import { confirmar } from './confirmar';
+import { DISTANCIA_LEJOS_M, distanciaMetros, textoDistancia, textoHoras } from './registroEntrega';
+import { hoyChile } from './fechas.js';
 import { ETIQUETA_ESTADO, despachables, enDespacho, resuelta } from './estados';
 import HojaDeRuta from './HojaDeRuta';
 import MapaRuta, { NumeroParada } from './MapaRuta';
@@ -60,7 +63,7 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
     const porDespachar = sale ? despachables(grupo.paradas) : enDespacho(grupo.paradas);
     const nombre = grupo.viaje != null ? `la Ruta ${grupo.viaje}` : 'la ruta';
     const cuales = porDespachar.length === 1 ? 'el pedido' : `los ${porDespachar.length} pedidos`;
-    if (!window.confirm(sale ? `¿Marcar ${cuales} de ${nombre} como "en despacho"?` : `¿Volver ${cuales} de ${nombre} a "confirmado"? Úsalo solo si el camión todavía no salió.`)) return;
+    if (!(await confirmar(sale ? `¿Marcar ${cuales} de ${nombre} como "en despacho"?` : `¿Volver ${cuales} de ${nombre} a "confirmado"? Úsalo solo si el camión todavía no salió.`, sale ? { titulo: 'Salió a reparto', aceptar: 'Sí, salió' } : { titulo: 'Deshacer confirmación', aceptar: 'Sí, deshacer', peligro: true }))) return;
     setDespachando(`${grupo.viaje ?? 'sin-viaje'}:${destino}`); setResultado(null);
     const fallidos = [];
     for (const id of porDespachar) {
@@ -97,6 +100,7 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
       </div>
     </div>}
     {paradas.length > 0 && <CombustibleDeHoy revision={pedidos}/>}
+    {paradas.length > 0 && <GastosDeHoy revision={pedidos}/>}
     {resultado && <div role="status" className={`${resultado.fallidos.length ? 'error' : 'ok'} no-print`}>
       {resultado.listos > 0 && <p>{resultado.listos === 1 ? `1 pedido de ${resultado.nombre} quedó` : `${resultado.listos} pedidos de ${resultado.nombre} quedaron`} {resultado.sale ? 'en despacho' : resultado.listos === 1 ? 'confirmado' : 'confirmados'}.</p>}
       {resultado.fallidos.length > 0 && <><p>No se pudieron cambiar:</p><ul>{resultado.fallidos.map(f => <li key={f}>{f}</li>)}</ul></>}
@@ -105,7 +109,7 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
     {manual && <p className="notice">Orden cambiado solo para imprimir o enviar. No se guarda en el servidor: al actualizar los datos vuelve al orden planificado. <button className="no-print enlace" onClick={() => setParadas(guardadas)}>Volver al orden planificado</button></p>}
     {verMapa && paradas.length > 0 && <MapaRuta grupos={grupos} foco={foco} avance/>}
     {paradas.length > 0 && !porEntregar.length && <p role="status" className="ok">Ruta terminada: el repartidor marcó todas las paradas.</p>}
-    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)}
+    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)} onActualizar={onActualizar}
       orden={numeros.length > 1 && v.viaje != null ? { primera: numeros[0] === v.viaje, ultima: numeros.at(-1) === v.viaje, moviendo, onSubir: () => moverVuelta(v.viaje, -1), onBajar: () => moverVuelta(v.viaje, 1) } : null}/>)}
     {!paradas.length && <p>No hay una ruta en curso. Selecciona pedidos en "Preparar ruta" y planifícala.</p>}
     {hoja && <HojaDeRuta paradas={hoja.paradas} viajes={hoja.viajes} ruta={hoja.ruta} clientes={clientes} productos={productos} onClose={() => setHoja(null)}/>}
@@ -122,6 +126,54 @@ function CombustibleDeHoy({ revision }) {
     const { cargas, total, noCargo } = resumenCombustible(f.registros);
     return <p key={f.repartidor}><strong>Combustible · {f.repartidor}:</strong> {noCargo ? 'no cargó hoy' : cargas.map(textoCarga).join(' | ')}{cargas.length > 1 && ` (total ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(total)})`}</p>;
   })}</div>;
+}
+
+// Lo que dejó el repartidor al marcar: comentario, hora (y si llegó tarde por falta de señal) y dónde estaba.
+// Si marcó lejos del punto guardado, se ofrece usar esa ubicación como la del cliente.
+function RegistroParada({ parada: p, onActualizar }) {
+  const [paso, setPaso] = useState(null);
+  const gps = p.entrega_latitud != null ? { latitud: p.entrega_latitud, longitud: p.entrega_longitud } : null;
+  const distancia = gps ? distanciaMetros(gps, p) : null;
+  const lejos = gps && (distancia == null || distancia > DISTANCIA_LEJOS_M);
+  async function usar() {
+    setPaso('guardando');
+    try { await api(`/clientes/${p.cliente_id}`, { method: 'PATCH', body: JSON.stringify(gps) }); setPaso('listo'); onActualizar?.(); }
+    catch (e) { setPaso(`error:${e.message}`); }
+  }
+  const horas = textoHoras(p);
+  if (!horas && !p.comentario_entrega && !gps) return null;
+  return <small className="registro-parada">
+    {horas}
+    {gps && <> · {distancia == null ? 'GPS registrado (el cliente no tiene punto)' : `a ${textoDistancia(distancia)} del punto del cliente`}{p.entrega_precision_m != null && ` (±${p.entrega_precision_m} m)`}</>}
+    {p.comentario_entrega && <> · <em>“{p.comentario_entrega}”</em></>}
+    {lejos && p.cliente_id && p.usaDireccionCliente && <span className="no-print"> · {paso === null ? <button className="enlace" onClick={() => setPaso('confirmar')}>Usar esta ubicación para el cliente</button>
+      : paso === 'confirmar' ? <>¿Reemplazar las coordenadas del cliente? <button className="enlace" onClick={usar}>Sí</button> <button className="enlace" onClick={() => setPaso(null)}>No</button></>
+      : paso === 'guardando' ? 'Guardando…' : paso === 'listo' ? 'Ubicación del cliente actualizada.' : paso.slice(6)}</span>}
+  </small>;
+}
+
+// Gastos y comentarios de cierre que dejaron los repartidores hoy. La boleta se abre en otra pestaña.
+function GastosDeHoy({ revision }) {
+  const [gastos, setGastos] = useState([]);
+  const [cierres, setCierres] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const hoy = hoyChile();
+    api(`/rutas/gastos?desde=${hoy}&hasta=${hoy}`).then(setGastos).catch(() => setGastos([]));
+    api(`/rutas/cierres?desde=${hoy}&hasta=${hoy}`).then(setCierres).catch(() => setCierres([]));
+  }, [revision]);
+  async function verBoleta(id) {
+    const ventana = window.open('', '_blank');
+    try { const blob = await apiBlob(`/rutas/gastos/${id}/foto`); ventana.location = URL.createObjectURL(blob); }
+    catch (e) { ventana?.close(); setError(`No se pudo abrir la boleta: ${e.message}`); }
+  }
+  if (!gastos.length && !cierres.length) return null;
+  const peso = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
+  return <div className="combustible-admin no-print">
+    {error && <p role="alert" className="error">{error}</p>}
+    {gastos.map(g => <p key={`g${g.id}`}><strong>Gasto · {g.repartidor}:</strong> {peso(g.monto)} · {g.motivo}{g.tiene_foto && <> · <button className="enlace" onClick={() => verBoleta(g.id)}>Ver boleta</button></>}</p>)}
+    {cierres.map(c => <p key={`c${c.id}`}><strong>Cierre · {c.repartidor}:</strong> “{c.comentario}”</p>)}
+  </div>;
 }
 
 // Descargar la hoja de ruta: con una sola ruta va directo; con varias pregunta cuál.
@@ -163,7 +215,7 @@ function AsignarRepartidor({ grupos, onAsignada }) {
 }
 
 // Un viaje de la ruta en curso: encabezado y paradas, que se pueden reordenar arrastrando dentro del viaje.
-function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega, orden = null }) {
+function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega, orden = null, onActualizar }) {
   const { paradas } = viaje;
   const { propsFila, propsManilla } = useArrastre(paradas.length, onMover);
   const porDespachar = despachables(paradas).length;
@@ -195,6 +247,7 @@ function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, 
         <span>
           <strong>{p.cliente_nombre || `Cliente ${p.cliente_id}`} · #{p.id}</strong>
           <span className="etiquetas"><span className={`badge ${p.estado}`}>{lista ? textoResultado(p) : ETIQUETA_ESTADO[p.estado]}</span>{p.id === siguienteId && <span className="badge siguiente">Siguiente</span>}</span>
+          {lista && <RegistroParada parada={p} onActualizar={onActualizar}/>}
           <small>{p.direccion || 'Sin dirección registrada'}{p.comuna_nombre && !p.direccion?.includes(p.comuna_nombre) && ` · ${p.comuna_nombre}`}{p.cliente_telefono && ` · Tel: ${p.cliente_telefono}`}</small>
         </span>
         <div className="no-print acciones-parada">

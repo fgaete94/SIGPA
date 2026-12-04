@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { login, logout, onSessionExpired, restoreSession } from './auth';
 import { api } from './api';
+import { confirmar } from './confirmar';
+import PorCobrar from './PorCobrar';
 import { DIAS_REPARTO } from './clientes';
 import Despacho from './Despacho';
 import EditarPedido from './EditarPedido';
@@ -144,8 +146,8 @@ function Dashboard({ session, onLogout, onInactividad }) {
     const para = siguienteDiaReparto(hoyChile());
     resolverNoEntregado(p, `/pedidos/${p.id}/reagendar`, { para }, `Pedido #${p.id} reagendado para el ${fechaCorta(`${para}T12:00:00Z`)}: volvió a Pendientes.`);
   }
-  function cancelarPedido(p) {
-    if (!window.confirm(`¿Cancelar el pedido #${p.id} de ${p.cliente_nombre || 'este cliente'}? No se volverá a despachar.`)) return;
+  async function cancelarPedido(p) {
+    if (!(await confirmar(`¿Cancelar el pedido #${p.id} de ${p.cliente_nombre || 'este cliente'}? No se volverá a despachar.`, { titulo: 'Cancelar pedido', aceptar: 'Sí, cancelar', peligro: true }))) return;
     resolverNoEntregado(p, `/pedidos/${p.id}/cancelar`, {}, `Pedido #${p.id} cancelado.`);
   }
   // #99: abre el registro de entrega (desde la tabla, el detalle o la ruta en curso).
@@ -169,7 +171,7 @@ function Dashboard({ session, onLogout, onInactividad }) {
   const navButton = t => <button key={t} className={tab === t ? 'active' : ''} aria-current={tab === t ? 'page' : undefined} onClick={e => { setRutaAbierta(false); irA(t, e); }}>{t}</button>;
   const opcionRuta = t => <button key={t} className={`nav-sub${tab === t ? ' active' : ''}`} aria-current={tab === t ? 'page' : undefined} onClick={e => irA(t, e)}>{t}</button>;
   const enRuta = OPCIONES_RUTA.includes(tab);
-  return <div className="shell"><aside><Brand blanco/><nav className="pestanas" aria-label="Secciones del panel">{['Resumen','Pedidos'].map(navButton)}<button className={`nav-grupo${enRuta ? ' en-grupo' : ''}`} aria-expanded={rutaAbierta} onClick={() => setRutaAbierta(a => !a)}>Ruta<span aria-hidden="true">{rutaAbierta ? '▴' : '▾'}</span></button>{rutaAbierta && OPCIONES_RUTA.map(opcionRuta)}{['Despachos'].map(navButton)}<span className="nav-espacio" aria-hidden="true"/>{['Clientes','Productos'].map(navButton)}<span className="nav-espacio" aria-hidden="true"/>{navButton('Reportes')}</nav><div className="account"><small>{session.user.email}</small><button onClick={async () => { await logout(); onLogout(); }}>Cerrar sesión</button></div></aside><main className="workspace"><header className="barra-dia"><span className="barra-dia-fecha">{fechaLarga(new Date())}</span>{actualizadoEn && <span className="barra-dia-hora" aria-live="polite">{`Actualizado a las ${horaCorta(actualizadoEn)}`}</span>}</header><div className="content"><div className="title"><div><h1>{tab}</h1></div><button disabled={busy || planning} onClick={() => setRevision(r => r + 1)}>Actualizar datos</button></div>{error && <p role="alert" className="error">{error}</p>}{aviso && <p role="status" className="ok">{aviso}</p>}{busy && !data && <p role="status">Cargando información…</p>}{data && <>
+  return <div className="shell"><aside><Brand blanco/><nav className="pestanas" aria-label="Secciones del panel">{['Resumen','Pedidos'].map(navButton)}<button className={`nav-grupo${enRuta ? ' en-grupo' : ''}`} aria-expanded={rutaAbierta} onClick={() => setRutaAbierta(a => !a)}>Ruta<span aria-hidden="true">{rutaAbierta ? '▴' : '▾'}</span></button>{rutaAbierta && OPCIONES_RUTA.map(opcionRuta)}{['Despachos','Por cobrar'].map(navButton)}<span className="nav-espacio" aria-hidden="true"/>{['Clientes','Productos'].map(navButton)}<span className="nav-espacio" aria-hidden="true"/>{navButton('Reportes')}</nav><div className="account"><small>{session.user.email}</small><button onClick={async () => { await logout(); onLogout(); }}>Cerrar sesión</button></div></aside><main className="workspace"><header className="barra-dia"><span className="barra-dia-fecha">{fechaLarga(new Date())}</span>{actualizadoEn && <span className="barra-dia-hora" aria-live="polite">{`Actualizado a las ${horaCorta(actualizadoEn)}`}</span>}</header><div className="content"><div className="title"><div><h1>{tab}</h1></div><button disabled={busy || planning} onClick={() => setRevision(r => r + 1)}>Actualizar datos</button></div>{error && <p role="alert" className="error">{error}</p>}{aviso && <p role="status" className="ok">{aviso}</p>}{busy && !data && <p role="status">Cargando información…</p>}{data && <>
   {tab === 'Resumen' && <><ResumenDia pedidos={pedidosConAnteriores} clientes={data.clientes}/></>}
   {tab === 'Despachos' && <Despacho pedidos={pedidosConAnteriores} clientes={data.clientes}/>}
   {tab === 'Pedidos' && <section className="pedidos-vista"><div className="vistas-pedidos" role="group" aria-label="Qué pedidos ver">{VISTAS_PEDIDOS.map(([v, texto]) => <button type="button" key={v} aria-pressed={vistaPedidos === v} onClick={() => setVistaPedidos(v)}><b>{cuentas.get(v) ?? 0}</b><span>{texto}</span></button>)}</div><div className="filtros-pedidos">
@@ -180,6 +182,7 @@ function Dashboard({ session, onLogout, onInactividad }) {
   <div className="resultado-filtros"><p className="resumen-filtros muted" aria-live="polite">{pedidos.length === 1 ? `1 pedido ${ETIQUETA_ESTADO[vistaPedidos].toLowerCase()}` : `${pedidos.length} pedidos ${ETIQUETA_ESTADO[vistaPedidos].toLowerCase()}s`} por <b className="total-filtro">{money(totalDe(pedidos))}</b>{hayFiltros && <> <button type="button" className="enlace" onClick={limpiarFiltros}>Limpiar filtros</button></>}</p><button className="primary" onClick={()=>{setCreandoPedido(true); setAviso('');}}>Nuevo pedido</button></div>
   {pedidos.length ? <OrderTable paraPestanaPedidos rows={pedidos} view={view} cambiarEstado={cambiarEstado} cambiando={cambiando} entregar={entregar} reagendar={reagendar} cancelarPedido={cancelarPedido}/> : <p>No hay pedidos con estos filtros.</p>}</section>}
   {tab === 'Clientes' && <section className="clientes-vista"><div className="filters"><input aria-label="Buscar clientes" placeholder="Buscar nombre o teléfono…" value={query} onChange={e=>setQuery(e.target.value)}/><span className="cuenta-clientes" aria-live="polite"><b>{clientes.length}</b> {clientes.length === 1 ? 'cliente' : 'clientes'}</span><button className="primary" onClick={()=>{setEditing('nuevo'); setAviso('');}}>Nuevo cliente</button></div><TablaClientes clientes={clientes} onEditar={c => { setEditing(c); setAviso(''); }} onVerFicha={id => { setAviso(''); setFicha(id); }}/></section>}
+  {tab === 'Por cobrar' && <PorCobrar/>}
   {tab === 'Productos' && <Productos productos={data.productos} onCambio={() => setRevision(r => r + 1)}/>}
   <div hidden={tab !== 'Reportes'}><Reportes pedidos={data.pedidos} pedidosConAnteriores={pedidosConAnteriores} clientes={data.clientes} actualizadoEn={actualizadoEn}/></div>
   <div hidden={tab !== 'Ruta en curso'}><RutaEnCurso pedidos={data.pedidos} clientes={data.clientes} productos={data.productos} viajes={data.viajes} activa={tab === 'Ruta en curso' && !planning} onActualizar={actualizarRuta} onEntregar={entregar}/></div>

@@ -96,6 +96,7 @@ from app.models.producto import Producto
 from app.services.auditoria_service import construir_snapshot
 from app.services.coordenadas_cliente import copiar_coordenadas_al_cliente
 from app.services.division_zonas import dividir_en_zonas, repartir_vueltas
+from app.services.entrega import dia_chile, hoy_chile
 
 logger = logging.getLogger(__name__)
 
@@ -853,6 +854,7 @@ async def confirmar_ruta(
             pedido_ids, ruta_por_id, motivos, usuario, versiones,
             "El pedido {pid} cambió desde que se calculó la ruta. Vuelve a calcularla.",
             excepciones=excepciones,
+            forzar=forzar,
         )
     logger.info(
         "[rutas] Ruta confirmada por %s desde la vista previa: %s en ruta, %s sin resolver, excepciones: %s",
@@ -868,7 +870,26 @@ def _desplazar(viajes: list[dict], desplazamiento: int) -> list[dict]:
     return [{**v, "viaje": v["viaje"] + desplazamiento} for v in viajes]
 
 
-async def _guardar_ruta(pedido_ids, ruta_por_id, motivos, usuario, versiones, mensaje_cambio, excepciones=None):
+def _filtro_ruta_de_hoy() -> list:
+    """Pedidos con vuelta que forman la ruta de hoy: los que siguen en curso (en despacho, o
+    confirmados hoy) y los que ya se marcaron hoy. Un confirmado de otro día que nunca salió no cuenta."""
+    hoy = hoy_chile()
+    return [
+        Pedido.orden_entrega.is_not(None),
+        Pedido.viaje.is_not(None),
+        or_(
+            Pedido.estado == EstadoPedido.EN_DESPACHO,
+            and_(Pedido.estado == EstadoPedido.CONFIRMADO, dia_chile(Pedido.actualizado_en) == hoy),
+            and_(
+                Pedido.estado.in_((EstadoPedido.ENTREGADO, EstadoPedido.NO_ENTREGADO)),
+                Pedido.resultado_en.is_not(None),
+                dia_chile(Pedido.resultado_en) == hoy,
+            ),
+        ),
+    ]
+
+
+async def _guardar_ruta(pedido_ids, ruta_por_id, motivos, usuario, versiones, mensaje_cambio, excepciones=None, forzar=False):
     """Persistencia en una sola transacción (ver docstring del módulo).
     versiones: actualizado_en esperado de cada pedido; si alguno cambió no se
     escribe nada. Devuelve (pedidos, confirmados con orden fuera de la
@@ -892,13 +913,25 @@ async def _guardar_ruta(pedido_ids, ruta_por_id, motivos, usuario, versiones, me
                     raise _error(status.HTTP_409_CONFLICT, mensaje_cambio.format(pid=pid))
             desplazamiento = (
                 await session.execute(
-                    select(func.max(Pedido.viaje)).where(
-                        Pedido.estado.in_((EstadoPedido.CONFIRMADO, EstadoPedido.EN_DESPACHO)),
-                        Pedido.orden_entrega.is_not(None),
-                        Pedido.id.not_in(pedido_ids),
-                    )
+                    select(func.max(Pedido.viaje)).where(*_filtro_ruta_de_hoy(), Pedido.id.not_in(pedido_ids))
                 )
             ).scalar() or 0
+            nuevas = len({p["viaje"] for p in ruta_por_id.values() if p.get("viaje") is not None})
+            total_dia = desplazamiento + nuevas
+            if nuevas and total_dia > settings.RUTA_MAX_VIAJES:
+                mensaje = (
+                    f"Hoy ya hay {desplazamiento} {'vuelta' if desplazamiento == 1 else 'vueltas'} en curso: con estas "
+                    f"serían {total_dia} y el máximo del día es {settings.RUTA_MAX_VIAJES}."
+                )
+                if excepciones is None:
+                    raise _error(status.HTTP_422_UNPROCESSABLE_ENTITY, mensaje + " Revísala en la vista previa.")
+                if not forzar:
+                    raise _error(
+                        status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        mensaje + " Puedes confirmarla igual como excepción.",
+                        permite_excepcion=True,
+                    )
+                excepciones.append(mensaje)
             for parada in ruta_por_id.values():
                 parada["viaje"] += desplazamiento
             for pid in pedido_ids:
@@ -1022,11 +1055,8 @@ async def reordenar_viajes(orden: list[int], repartidor_id: int | None, usuario:
     siendo 1, 2 y 3), así que no choca con las vueltas de otro repartidor. Con
     repartidor_id solo se tocan las suyas. Las paradas dentro de cada vuelta
     no cambian."""
-    filtro = [
-        Pedido.estado.in_((EstadoPedido.CONFIRMADO, EstadoPedido.EN_DESPACHO)),
-        Pedido.orden_entrega.is_not(None),
-        Pedido.viaje.is_not(None),
-    ]
+    # Toda la ruta de hoy, también lo ya entregado: una vuelta a medio entregar se mueve entera.
+    filtro = _filtro_ruta_de_hoy()
     if repartidor_id is not None:
         filtro.append(Pedido.repartidor_id == repartidor_id)
     ahora = datetime.utcnow()

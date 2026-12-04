@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api';
+import { confirmar } from './confirmar';
 import { logout } from './auth';
 import { siguienteParada } from './capasMapa';
 import { MEDIOS_COMBUSTIBLE, etiquetaCombustible, leerMonto, resumenCombustible, textoCarga } from './combustible';
@@ -8,6 +9,7 @@ import { agregarCatalogo, ajustarEntregada, datosEntrega, formEntrega, resumenEn
 import { resuelta } from './estados';
 import { enlaceComoLlegar, estadoRuta, guardarEnCamino, leerEnCamino, paradaEnCamino, paradaMarcada, reemplazarParada, textoResultado } from './reparto';
 import { agruparPorViaje } from './viajes';
+import { cargaPorProducto, comprimirFoto, datosRegistro, leerGps } from './registroEntrega';
 import { aplicarCola, encolar, esSinConexion, guardarCola, guardarRuta, leerCola, leerRutaGuardada, quitarDeCola } from './sinConexion';
 
 const dinero = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -23,6 +25,7 @@ export default function VistaRepartidor({ session, onLogout }) {
   const guardandoRef = useRef(0);
   const [combustible, setCombustible] = useState([]);
   const [verCombustible, setVerCombustible] = useState(false);
+  const [verCierre, setVerCierre] = useState(false);
   // Parada a la que fue con "Cómo llegar" y cuántas veces volvió al panel (para llevarlo de nuevo a ella).
   const [enCamino, setEnCamino] = useState(leerEnCamino);
   const [vueltas, setVueltas] = useState(0);
@@ -161,7 +164,7 @@ export default function VistaRepartidor({ session, onLogout }) {
     <header className="repartidor-cabecera">
       <img src="/marca/logo-blanco.svg" alt="Agua DM" width="2320" height="2280"/>
       <div><small>Repartidor</small><strong>{datos?.repartidor?.nombre || session.user.email}</strong></div>
-      <button onClick={async () => { if (cola.length && !window.confirm(`Tienes ${cola.length === 1 ? '1 parada' : `${cola.length} paradas`} sin enviar. Si sales ahora, quedan guardadas en este celular y se envían cuando vuelvas a entrar con señal. ¿Salir igual?`)) return; await logout(); onLogout(); }}>Salir</button>
+      <button onClick={async () => { if (cola.length && !(await confirmar(`Tienes ${cola.length === 1 ? '1 parada' : `${cola.length} paradas`} sin enviar. Si sales ahora, quedan guardadas en este celular y se envían cuando vuelvas a entrar con señal. ¿Salir igual?`, { titulo: 'Paradas sin enviar', aceptar: 'Salir igual', peligro: true }))) return; await logout(); onLogout(); }}>Salir</button>
     </header>
     <main>
       {error && <p role="alert" className="error">{error}</p>}
@@ -183,9 +186,9 @@ export default function VistaRepartidor({ session, onLogout }) {
           </div>
           <div className="barra-avance"><span style={{ width: `${(listas / paradas.length) * 100}%` }}/></div>
           {/* Sin mapa: en el celular basta "Cómo llegar" de cada parada, que abre la navegación. */}
-          <div className="mapa-filtros">{botonCombustible}</div>
+          <div className="mapa-filtros">{botonCombustible}<button type="button" className="boton-combustible" onClick={() => setVerCierre(true)}>Gastos y cierre</button></div>
         </div>
-        {listas === paradas.length && <p role="status" className="ok">¡Ruta terminada! Marcaste todas las paradas.</p>}
+        {listas === paradas.length && <div role="status" className="ok">¡Ruta terminada! Marcaste todas las paradas. <button type="button" className="enlace" onClick={() => setVerCierre(true)}>Dejar comentario final y gastos</button></div>}
         {grupos.map(g => {
           const varias = grupos.length > 1 && g.viaje != null;
           const estado = estadoRuta(g.paradas, siguiente);
@@ -193,7 +196,7 @@ export default function VistaRepartidor({ session, onLogout }) {
             {varias && <header className="ruta-encabezado" style={{ '--avance': `${estado.total ? (estado.listas / estado.total) * 100 : 0}%` }}>
               {/* El avance se ve como agua que llena la franja a medida que se marcan las paradas. */}
               <span className="ruta-agua" aria-hidden="true"/>
-              <h2>Ruta {g.viaje}</h2>
+              <h2>Ruta {g.viaje}{cargaPorProducto(g.paradas) && <small className="carga-vuelta">{cargaPorProducto(g.paradas)}</small>}</h2>
               <div className="ruta-info">
                 <span className={`ruta-estado ${estado.clase}`}>{estado.texto}</span>
                 <span><strong>{estado.listas} de {estado.total}</strong> {estado.total === 1 ? 'lista' : 'listas'}</span>
@@ -204,6 +207,7 @@ export default function VistaRepartidor({ session, onLogout }) {
         })}
       </>}
     </main>
+    {verCierre && <VentanaCierre onCerrar={() => setVerCierre(false)}/>}
     {verCombustible && <VentanaCombustible registros={combustible} onCambio={cargarCombustible} onCerrar={() => setVerCombustible(false)}/>}
   </div>;
 }
@@ -265,16 +269,35 @@ function FilaCantidad({ linea: l, detalle, enviando, onCambio }) {
   </div>;
 }
 
-function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onComoLlegar, enviando, onMarcar }) {
+function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onComoLlegar, enviando: guardandoParada, onMarcar }) {
+  // Mientras espera el GPS (hasta 2,5 s) la tarjeta ya cuenta como enviando: un segundo toque no vuelve a enviar.
+  const [esperandoGps, setEsperandoGps] = useState(false);
+  const enviando = guardandoParada || esperandoGps;
   // paso: null (botones), 'total' (¿se entregó todo?), 'ajustar' (cuánto entregó), 'pago' (elegir el método) o 'no' (confirmar que no se pudo entregar).
   const [paso, cambiarPaso] = useState(null);
   const [form, setForm] = useState([]);
+  // Comentario corto opcional y la posición del GPS, que se pide al empezar a marcar para que esté lista al final.
+  const [comentario, setComentario] = useState('');
+  const gps = useRef(null);
+  const pedirGps = () => { if (!gps.current) gps.current = leerGps(); };
   // Al cambiar de paso (o marcar) la tarjeta cambia de alto y el resto de la lista se corre: se vuelve a
   // mostrar esta tarjeta para no quedar mirando otra parada. Solo cuando lo hizo el repartidor.
   const tarjeta = useRef(null);
   const volver = useRef(false);
-  const setPaso = valor => { volver.current = true; cambiarPaso(valor); };
-  const marcar = cuerpo => { volver.current = true; onMarcar(cuerpo); };
+  const setPaso = valor => { volver.current = true; if (valor === null) gps.current = null; cambiarPaso(valor); };
+  const marcar = async cuerpo => {
+    volver.current = true;
+    if (cuerpo.resultado === null) { gps.current = null; return onMarcar(cuerpo); }
+    // La hora es la del momento en que apretó el botón, aunque se envíe más tarde.
+    if (esperandoGps) return;
+    const ahora = new Date();
+    setEsperandoGps(true);
+    const posicion = gps.current ? await Promise.race([gps.current, new Promise(r => setTimeout(() => r(null), 2500))]) : null;
+    gps.current = null;
+    setEsperandoGps(false);
+    onMarcar({ ...cuerpo, ...datosRegistro({ comentario, gps: posicion, ahora }) });
+    setComentario('');
+  };
   useEffect(() => {
     if (!volver.current || !tarjeta.current) return;
     volver.current = false;
@@ -282,7 +305,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
     if (top < 140 || top > window.innerHeight * 0.55) tarjeta.current.scrollIntoView({ block: 'start' });
   });
   const resumen = resumenEntrega(form);
-  const empezarEntrega = () => { setForm(formEntrega(p.lineas)); setPaso('total'); };
+  const empezarEntrega = () => { pedirGps(); setForm(formEntrega(p.lineas)); setPaso('total'); };
   const entregoTodo = () => { setForm(formEntrega(p.lineas)); setPaso('pago'); };
   const pagar = medio_pago => marcar({ resultado: 'entregado', medio_pago, ...datosEntrega(form) });
   const lista = resuelta(p);
@@ -302,7 +325,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       </div>
     </div>
     {lista ? <div className="tarjeta-resultado">
-      <strong>{textoResultado(p)}{p.pendiente && <small className="por-enviar">Sin señal · por enviar</small>}</strong>
+      <strong>{textoResultado(p)}{p.comentario_entrega && <small className="comentario-hecho">“{p.comentario_entrega}”</small>}{p.pendiente && <small className="por-enviar">Sin señal · por enviar</small>}</strong>
       {!enviando && <button type="button" className="enlace" onClick={() => marcar({ resultado: null })}>Corregir</button>}
     </div> : <>
       {paso === null && <>
@@ -312,7 +335,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
         </div>
         <div className="tarjeta-acciones">
           <button type="button" className="boton-entregado" disabled={enviando} onClick={empezarEntrega}>Entregado</button>
-          <button type="button" className="boton-no-entregado" disabled={enviando} onClick={() => setPaso('no')}>No entregado</button>
+          <button type="button" className="boton-no-entregado" disabled={enviando} onClick={() => { pedirGps(); setPaso('no'); }}>No entregado</button>
         </div>
       </>}
       {paso === 'total' && <div className="tarjeta-paso">
@@ -342,6 +365,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       {paso === 'pago' && <div className="tarjeta-paso">
         <p>Por cobrar: <b>{dinero(resumen.total)}</b></p>
         <p className="total-parada"><strong>¿Cómo pagó?</strong></p>
+        <label className="comentario-entrega">Comentario (opcional)<input maxLength={300} placeholder="Ej: dejé en conserjería" value={comentario} disabled={enviando} onChange={e => setComentario(e.target.value)}/></label>
         <div className="tarjeta-acciones">
           <button type="button" className="boton-pago" disabled={enviando} onClick={() => pagar('efectivo')}>Efectivo</button>
           <button type="button" className="boton-pago" disabled={enviando} onClick={() => pagar('transferencia')}>Transferencia</button>
@@ -350,6 +374,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       </div>}
       {paso === 'no' && <div className="tarjeta-paso">
         <p><strong>¿Confirmas que no se pudo entregar?</strong></p>
+        <label className="comentario-entrega">Comentario (opcional)<input maxLength={300} placeholder="Ej: no había nadie" value={comentario} disabled={enviando} onChange={e => setComentario(e.target.value)}/></label>
         <div className="tarjeta-acciones">
           <button type="button" className="boton-no-entregado" disabled={enviando} onClick={() => marcar({ resultado: 'no_entregado' })}>Sí</button>
           <button type="button" disabled={enviando} onClick={() => setPaso(null)}>Volver</button>
@@ -357,4 +382,69 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       </div>}
     </>}
   </article>;
+}
+
+const dineroGasto = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
+
+// Al terminar: comentario final de la ruta y gastos del día (monto, motivo y foto de la boleta, opcional).
+function VentanaCierre({ onCerrar }) {
+  const [gastos, setGastos] = useState([]);
+  const [cierres, setCierres] = useState([]);
+  const [monto, setMonto] = useState('');
+  const [motivo, setMotivo] = useState('');
+  const [foto, setFoto] = useState(null);
+  const [comentario, setComentario] = useState('');
+  const [error, setError] = useState('');
+  const [aviso, setAviso] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const cargar = useCallback(() => Promise.all([
+    api('/repartidor/gastos').then(setGastos),
+    api('/repartidor/cierre').then(setCierres),
+  ]).catch(e => setError(e.message)), []);
+  useEffect(() => { cargar(); }, [cargar]);
+  async function enviar(fn) {
+    setOcupado(true); setError(''); setAviso('');
+    try { await fn(); await cargar(); return true; }
+    catch (e) { setError(esSinConexion(e) ? 'Sin señal. Inténtalo de nuevo cuando vuelva la conexión.' : e.message); return false; }
+    finally { setOcupado(false); }
+  }
+  async function guardarGasto(e) {
+    e.preventDefault();
+    let avisoGasto = '';
+    const valor = leerMonto(monto);
+    if (!valor) return setError('Escribe el monto en pesos. Ejemplo: 5000');
+    if (!motivo.trim()) return setError('Escribe en qué se gastó.');
+    const ok = await enviar(async () => {
+      const cuerpo = { monto: valor, motivo: motivo.trim() };
+      if (foto) { cuerpo.foto_base64 = await comprimirFoto(foto); cuerpo.foto_tipo = 'image/jpeg'; }
+      const g = await api('/repartidor/gastos', { method: 'POST', body: JSON.stringify(cuerpo) });
+      avisoGasto = g?.aviso || 'Gasto guardado.';
+    });
+    if (ok) { setMonto(''); setMotivo(''); setFoto(null); setAviso(avisoGasto); }
+  }
+  async function guardarComentario(e) {
+    e.preventDefault();
+    if (!comentario.trim()) return setError('Escribe el comentario.');
+    if (await enviar(() => api('/repartidor/cierre', { method: 'POST', body: JSON.stringify({ comentario: comentario.trim() }) }))) { setComentario(''); setAviso('Comentario guardado.'); }
+  }
+  return createPortal(<div className="modal" role="dialog" aria-modal="true" aria-labelledby="cierre-titulo"><section className="ventana-combustible ventana-cierre">
+    <h2 id="cierre-titulo">Gastos y cierre de hoy</h2>
+    {error && <p role="alert" className="error">{error}</p>}
+    {aviso && <p role="status" className="ok">{aviso}</p>}
+    <h3>Gastos</h3>
+    {gastos.length > 0 ? <ul className="cargas">{gastos.map(g => <li key={g.id}><span>{dineroGasto(g.monto)} · {g.motivo}{g.tiene_foto && ' · con boleta'}</span><button type="button" className="enlace" disabled={ocupado} onClick={() => enviar(() => api(`/repartidor/gastos/${g.id}`, { method: 'DELETE' }))}>Quitar</button></li>)}</ul> : <p className="muted">Sin gastos registrados hoy.</p>}
+    <form onSubmit={guardarGasto} className="form-gasto">
+      <label>Monto<input inputMode="numeric" placeholder="5000" value={monto} disabled={ocupado} onChange={e => setMonto(e.target.value)}/></label>
+      <label>¿En qué se gastó?<input maxLength={200} placeholder="Ej: peaje, estacionamiento" value={motivo} disabled={ocupado} onChange={e => setMotivo(e.target.value)}/></label>
+      <label className="boton foto-boleta">{foto ? 'Foto lista ✓ (cambiar)' : 'Foto de la boleta (opcional)'}<input type="file" accept="image/*" capture="environment" hidden disabled={ocupado} onChange={e => setFoto(e.target.files?.[0] || null)}/></label>
+      <button className="primary" disabled={ocupado}>{ocupado ? 'Guardando…' : 'Agregar gasto'}</button>
+    </form>
+    <h3>Comentario final de la ruta</h3>
+    {cierres.map(c => <p key={c.id} className="muted">“{c.comentario}”</p>)}
+    <form onSubmit={guardarComentario}>
+      <textarea maxLength={1000} rows={3} placeholder="Cómo te fue, algo que la administración deba saber…" value={comentario} disabled={ocupado} onChange={e => setComentario(e.target.value)}/>
+      <button className="primary" disabled={ocupado}>Guardar comentario</button>
+    </form>
+    <button type="button" className="enlace cerrar-combustible" disabled={ocupado} onClick={onCerrar}>Cerrar</button>
+  </section></div>, document.body);
 }

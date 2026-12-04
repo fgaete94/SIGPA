@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cargaPorProducto, datosRegistro, distanciaMetros, retrasoMinutos, textoDistancia } from './registroEntrega.js';
+
+test('carga por producto suma lo pedido en la vuelta', () => {
+  const paradas = [
+    { lineas: [{ producto_nombre: '20L', cantidad_solicitada: 3 }, { producto_nombre: '12L', cantidad_solicitada: 1 }] },
+    { lineas: [{ producto_nombre: '20L', cantidad_solicitada: 2 }] },
+    { lineas: [] },
+  ];
+  assert.equal(cargaPorProducto(paradas), '5 × 20L · 1 × 12L');
+  assert.equal(cargaPorProducto([]), '');
+});
+
+test('distancia entre dos puntos', () => {
+  assert.equal(distanciaMetros({ latitud: -33, longitud: -71.5 }, { latitud: -33, longitud: -71.5 }), 0);
+  const d = distanciaMetros({ latitud: -33.0, longitud: -71.5 }, { latitud: -33.001, longitud: -71.5 });
+  assert.ok(d > 105 && d < 117);
+  assert.equal(distanciaMetros({ latitud: null, longitud: 1 }, { latitud: 1, longitud: 1 }), null);
+  assert.equal(textoDistancia(85), '85 m');
+  assert.equal(textoDistancia(1530), '1,5 km');
+});
+
+test('datos de registro: hora, comentario recortado y gps opcional', () => {
+  const ahora = new Date('2026-12-04T15:00:00Z');
+  assert.deepEqual(datosRegistro({ ahora }), { marcado_en: ahora.toISOString() });
+  const r = datosRegistro({ comentario: '  dejé en conserjería ', gps: { latitud: -33, longitud: -71, precision_m: 12 }, ahora });
+  assert.equal(r.comentario, 'dejé en conserjería');
+  assert.equal(r.precision_m, 12);
+  assert.equal(datosRegistro({ comentario: 'x'.repeat(400), ahora }).comentario.length, 300);
+});
+
+test('retraso entre marcado y recibido', () => {
+  assert.equal(retrasoMinutos('2026-12-04T15:00:00Z', '2026-12-04T15:30:00Z'), 30);
+  assert.equal(retrasoMinutos(null, '2026-12-04T15:30:00Z'), 0);
+});
+
+test('misma dirección del cliente (para "Usar esta ubicación")', async () => {
+  const { mismaDireccion } = await import('./reparto.js');
+  assert.equal(mismaDireccion(null, 'Av. Borgoño 123'), true);
+  assert.equal(mismaDireccion('av borgoño 123', 'Av. Borgoño 123'), true);
+  assert.equal(mismaDireccion('Libertad 900, oficina', 'Av. Borgoño 123'), false);
+});

@@ -89,7 +89,8 @@ export default function VistaPreviaRuta({ estado, onCambiar, onCancelar, onConfi
       {viajes.length > 1 && <p className="muted">Puedes dar cada ruta a un repartidor distinto (un camión cada uno) o todas al mismo.</p>}
       <div className="asignar-rutas">{viajes.map(v => { const clave = claveRuta(v.numero); return <label key={clave}>{viajes.length > 1 ? (v.numero != null ? `Ruta ${v.numero}` : 'Sin ruta') : 'Repartidor'}<select value={eleccion[clave] || ''} disabled={guardando} onChange={e => onRepartidor(clave, e.target.value)}><option value="">Sin asignar</option>{repartidores.map(r => <option key={r.id} value={r.id}>{r.nombre}</option>)}</select></label>; })}</div>
     </fieldset>}
-    {error && <div role="alert" className="error"><strong>{error.mensaje}</strong>{error.detalles?.length > 0 && <ul>{error.detalles.map(d => <li key={d}>{d}</li>)}</ul>}</div>}
+    {error && <div role="alert" className="error"><strong>{error.mensaje}</strong>{error.detalles?.length > 0 && <ul>{error.detalles.map(d => <li key={d}>{d}</li>)}</ul>}
+      {error.permiteExcepcion && !problemas.length && <label className="excepcion"><input type="checkbox" checked={forzar} disabled={guardando} onChange={e => onForzar(e.target.checked)}/> Confirmar igual, como excepción (queda registrado)</label>}</div>}
     <div className="actions">
       <button type="button" onClick={onCancelar} disabled={guardando}>Cancelar</button>
       {error && <button type="button" onClick={onRecalcular} disabled={guardando}>Volver a calcular</button>}

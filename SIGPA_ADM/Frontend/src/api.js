@@ -35,3 +35,11 @@ export async function api(path, { signal, ...options } = {}) {
   if (body === null) throw new Error('El servidor devolvió una respuesta inesperada.');
   return body;
 }
+
+// Para archivos (por ejemplo la foto de una boleta): devuelve un Blob.
+export async function apiBlob(path) {
+  let response = await send(path, {}, undefined, await getAccessToken());
+  if (response.status === 401) { await refresh(); response = await send(path, {}, undefined, await getAccessToken()); }
+  if (!response.ok) throw new Error(`No se pudo descargar (${response.status}).`);
+  return response.blob();
+}

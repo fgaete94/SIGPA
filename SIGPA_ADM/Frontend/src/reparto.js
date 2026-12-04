@@ -7,6 +7,10 @@ import { agruparPorViaje, ordenViaje } from './viajes.js';
 
 const EN_CURSO = ['confirmado', 'en_despacho'];
 
+// Como usa_direccion_del_cliente del backend: sin dirección propia, o la misma que la del cliente.
+const normalizar = d => String(d || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export const mismaDireccion = (despacho, delCliente) => !despacho || normalizar(despacho) === normalizar(delCliente);
+
 export function rutaEnCurso(pedidos, clientes = [], hoy = hoyChile()) {
   const direccionCliente = new Map(clientes.map(c => [c.id, c.direccion]));
   const activos = pedidos.filter(p => EN_CURSO.includes(p.estado) && p.orden_entrega != null);
@@ -17,7 +21,7 @@ export function rutaEnCurso(pedidos, clientes = [], hoy = hoyChile()) {
   const resueltosHoy = pedidos.filter(p => resuelta(p) && p.orden_entrega != null && momento(p) && diaChile(momento(p)) === hoy && !ocupados.has(lugar(p)));
   const paradas = [...activos, ...resueltosHoy]
     // Igual que el backend al planificar: la dirección del pedido y, si no tiene, la del cliente.
-    .map(p => ({ ...p, direccion: p.direccion_despacho || direccionCliente.get(p.cliente_id) || null }))
+    .map(p => ({ ...p, direccion: p.direccion_despacho || direccionCliente.get(p.cliente_id) || null, usaDireccionCliente: mismaDireccion(p.direccion_despacho, direccionCliente.get(p.cliente_id)) }))
     .sort((a, b) => ordenViaje(a, b) || a.id - b.id);
   // Cada planificación numera desde 1 en cada viaje: un número repetido dentro de un viaje indica pedidos de más de una ruta.
   const repetidos = agruparPorViaje(paradas.filter(p => !resuelta(p))).flatMap(({ viaje, paradas: delViaje }) => {
@@ -89,10 +93,10 @@ export function estadoRuta(paradas, siguiente) {
 // cuerpo: lo que se envía a POST /repartidor/paradas/{id}/resultado ({ resultado, medio_pago, lineas }).
 export function paradaMarcada(parada, cuerpo, ahora = new Date()) {
   if (cuerpo.resultado === 'entregado') {
-    return { ...parada, estado: 'entregado', medio_pago: cuerpo.medio_pago ?? null, resultado_en: ahora.toISOString() };
+    return { ...parada, estado: 'entregado', medio_pago: cuerpo.medio_pago ?? null, resultado_en: ahora.toISOString(), ...(cuerpo.comentario ? { comentario_entrega: cuerpo.comentario } : {}) };
   }
   if (cuerpo.resultado === 'no_entregado') {
-    return { ...parada, estado: 'no_entregado', medio_pago: null, resultado_en: ahora.toISOString() };
+    return { ...parada, estado: 'no_entregado', medio_pago: null, resultado_en: ahora.toISOString(), ...(cuerpo.comentario ? { comentario_entrega: cuerpo.comentario } : {}) };
   }
   // Corregir: vuelve a estar por entregar, como lo deja el backend.
   return { ...parada, estado: 'en_despacho', medio_pago: null, resultado_en: null, entrega_ajustada: false };

@@ -91,7 +91,7 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
       setResult({ ...respuesta, asignadas, sinAsignar, desde });
       setEleccion({});
       setSelected([]); cerrarVista(); onActualizar();
-    } catch (e) { setErrorVista({ mensaje: e.message, detalles: detallesErrorRuta(e) }); }
+    } catch (e) { setErrorVista({ mensaje: e.message, detalles: detallesErrorRuta(e), permiteExcepcion: !!e.detalle?.permite_excepcion }); }
     finally { setGuardando(false); }
   }
 
