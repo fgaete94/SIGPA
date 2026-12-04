@@ -1101,3 +1101,16 @@ button.peligro{background:#c0392b;border-color:#c0392b;color:#fff}
 .cobro-cliente li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-top:1px dashed var(--linea,#dde3ea);font-size:.92rem}
 .detalle-pedido{white-space:nowrap;font-size:.9rem}
 .cobro-pedido{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 22px}.cobro-id{color:var(--texto-2,#5b6675);min-width:52px}.cobro-monto{min-width:70px}
+.vacios-empresa{margin:10px 0;padding:10px 12px;border:1px solid var(--linea,#dde3ea);border-radius:10px;background:var(--fondo-2,#f3f6f9)}
+.vacios-empresa p{margin:0 0 8px}.vacios-empresa small{display:block;color:var(--texto-2,#5b6675)}
+.contador-vacios{display:flex;align-items:center;gap:16px}
+.contador-vacios button{width:48px;height:48px;font-size:24px;border-radius:10px}
+.contador-vacios b{font:800 28px/1 'Barlow Condensed',sans-serif;min-width:40px;text-align:center}
+.condiciones-empresa{margin:14px 0;padding:12px 14px;border:1px solid var(--linea,#dde3ea);border-radius:10px;background:#fff}
+.condiciones-empresa h3{margin:6px 0 8px}
+.precios-empresa{list-style:none;margin:0 0 10px;padding:0}
+.precios-empresa li{display:flex;gap:14px;align-items:baseline;padding:4px 0;border-top:1px dashed var(--linea,#dde3ea)}
+.precios-empresa li span{flex:1}
+.form-precios-empresa label{display:grid;grid-template-columns:1fr auto 120px;gap:10px;align-items:center;margin:6px 0}
+.saldo-bidones strong{font:800 28px/1 'Barlow Condensed',sans-serif;margin-right:6px}
+.condiciones-empresa td.falta{color:#b3261e;font-weight:700}

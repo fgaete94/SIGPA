@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, clientes, cobros, comunas, internal, pedidos, productos, repartidor, reportes, rutas, sectores, tipos_cliente, whatsapp
+from app.api.routes import auth, clientes, cobros, comunas, empresas, internal, pedidos, productos, repartidor, reportes, rutas, sectores, tipos_cliente, whatsapp
 from app.core.config import settings
 from app.services import planificador_recordatorio
 
@@ -48,6 +48,7 @@ app.include_router(internal.router)
 app.include_router(rutas.router, prefix="/rutas")
 app.include_router(reportes.router, prefix="/reportes")
 app.include_router(cobros.router, prefix="/cobros")
+app.include_router(empresas.router)
 app.include_router(repartidor.router_admin)
 app.include_router(repartidor.router_repartidor)
 

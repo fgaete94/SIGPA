@@ -9,7 +9,7 @@ import { agregarCatalogo, ajustarEntregada, datosEntrega, formEntrega, resumenEn
 import { resuelta } from './estados';
 import { enlaceComoLlegar, estadoRuta, guardarEnCamino, leerEnCamino, paradaEnCamino, paradaMarcada, reemplazarParada, textoResultado } from './reparto';
 import { agruparPorViaje } from './viajes';
-import { cargaPorProducto, comprimirFoto, datosRegistro, leerGps } from './registroEntrega';
+import { cargaPorProducto, comprimirFoto, datosRegistro, leerGps, llenosDelForm } from './registroEntrega';
 import { aplicarCola, encolar, esSinConexion, guardarCola, guardarRuta, leerCola, leerRutaGuardada, quitarDeCola } from './sinConexion';
 
 const dinero = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -287,6 +287,8 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
   const [form, setForm] = useState([]);
   // Comentario corto opcional y la posición del GPS, que se pide al empezar a marcar para que esté lista al final.
   const [comentario, setComentario] = useState('');
+  // Empresas: vacíos de 20 L recibidos (null = uno por cada lleno dejado).
+  const [vacios, setVacios] = useState(null);
   const gps = useRef(null);
   const pedirGps = () => { if (!gps.current) gps.current = leerGps(); };
   // Al cambiar de paso (o marcar) la tarjeta cambia de alto y el resto de la lista se corre: se vuelve a
@@ -316,7 +318,9 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
   const resumen = resumenEntrega(form);
   const empezarEntrega = () => { pedirGps(); setForm(formEntrega(p.lineas)); setPaso('total'); };
   const entregoTodo = () => { setForm(formEntrega(p.lineas)); setPaso('pago'); };
-  const pagar = medio_pago => marcar({ resultado: 'entregado', medio_pago, ...datosEntrega(form) });
+  const llenos = llenosDelForm(form);
+  const vaciosRecibidos = vacios ?? llenos;
+  const pagar = medio_pago => { marcar({ resultado: 'entregado', medio_pago, ...datosEntrega(form), ...(p.es_empresa ? { vacios_devueltos: vaciosRecibidos } : {}) }); setVacios(null); };
   const lista = resuelta(p);
   const enlace = enlaceComoLlegar(p);
   const nombre = p.cliente_nombre || `Pedido ${p.id}`;
@@ -334,7 +338,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       </div>
     </div>
     {lista ? <div className="tarjeta-resultado">
-      <strong>{textoResultado(p)}{p.comentario_entrega && <small className="comentario-hecho">“{p.comentario_entrega}”</small>}{p.pendiente && <small className="por-enviar">Sin señal · por enviar</small>}</strong>
+      <strong>{textoResultado(p)}{p.bidones_vacios != null && <small className="comentario-hecho">Vacíos recibidos: {p.bidones_vacios}{p.bidones_llenos != null && ` de ${p.bidones_llenos}`}</small>}{p.comentario_entrega && <small className="comentario-hecho">“{p.comentario_entrega}”</small>}{p.pendiente && <small className="por-enviar">Sin señal · por enviar</small>}</strong>
       {!enviando && <button type="button" className="enlace" onClick={() => marcar({ resultado: null })}>Corregir</button>}
     </div> : <>
       {paso === null && <>
@@ -373,6 +377,14 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
       </div>}
       {paso === 'pago' && <div className="tarjeta-paso">
         <p>Por cobrar: <b>{dinero(resumen.total)}</b></p>
+        {p.es_empresa && <div className="vacios-empresa">
+          <p><strong>Bidones vacíos recibidos</strong><small>Dejaste {llenos} {llenos === 1 ? 'lleno' : 'llenos'} de 20 L</small></p>
+          <div className="contador-vacios">
+            <button type="button" aria-label="Uno menos" disabled={enviando || vaciosRecibidos <= 0} onClick={() => setVacios(Math.max(0, vaciosRecibidos - 1))}>−</button>
+            <b aria-live="polite">{vaciosRecibidos}</b>
+            <button type="button" aria-label="Uno más" disabled={enviando} onClick={() => setVacios(vaciosRecibidos + 1)}>+</button>
+          </div>
+        </div>}
         <p className="total-parada"><strong>¿Cómo pagó?</strong></p>
         <label className="comentario-entrega">Comentario (opcional)<input maxLength={300} placeholder="Ej: dejé en conserjería" value={comentario} disabled={enviando} onChange={e => setComentario(e.target.value)}/></label>
         <div className="tarjeta-acciones">

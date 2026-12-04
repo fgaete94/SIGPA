@@ -32,6 +32,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models import Auditoria, Cliente, ClienteProductoHabitual, DetallePedido, Pedido, Producto
 from app.models.enums import EstadoPedido
+from app.services.empresas import precios_del_cliente
 from app.services.agent_service import (
     CATALOGO_NOMBRES,
     _formatear_clp,
@@ -3258,6 +3259,13 @@ async def _confirmar_pedido(phone: str, draft: dict | None) -> str:
                 select(Producto).where(Producto.nombre.in_(nombres_productos))
             )
             productos_bd = {p.nombre: p for p in result.scalars().all()}
+            # Empresas con precio pactado: el pedido se guarda a ese precio.
+            pactados = await precios_del_cliente(session, cliente.id)
+            precio_linea = {
+                linea["nombre"]: pactados.get(productos_bd[linea["nombre"]].id, linea["precio_unitario"])
+                for linea in lineas
+            }
+            total_pedido = sum(linea["cantidad"] * float(precio_linea[linea["nombre"]]) for linea in lineas) if lineas else resumen.get("total", 0)
 
             # En este punto el cliente ya tiene la dirección de despacho de
             # este pedido (la registrada que confirmó, o la nueva recién
@@ -3271,7 +3279,7 @@ async def _confirmar_pedido(phone: str, draft: dict | None) -> str:
                 direccion_despacho=_direccion_con_referencia(cliente.direccion, draft.get("referencia_entrega")),
                 latitud=cliente.latitud,
                 longitud=cliente.longitud,
-                total=resumen.get("total", 0),
+                total=total_pedido,
                 requiere_revision=bool(motivos_revision),
                 motivo_revision="; ".join(motivos_revision) or None,
             )
@@ -3285,7 +3293,7 @@ async def _confirmar_pedido(phone: str, draft: dict | None) -> str:
                         pedido_id=pedido.id,
                         producto_id=producto.id,
                         cantidad_solicitada=linea["cantidad"],
-                        precio_unitario=linea["precio_unitario"],
+                        precio_unitario=precio_linea[linea["nombre"]],
                     )
                 )
 
