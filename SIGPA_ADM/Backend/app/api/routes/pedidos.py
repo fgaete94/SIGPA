@@ -120,6 +120,17 @@ def _pedido_a_out(pedido: Pedido) -> PedidoOut:
     )
 
 
+def _lineas_resumen(pedido: Pedido) -> list[LineaResumenOut]:
+    return [
+        LineaResumenOut(
+            producto_nombre=d.producto.nombre,
+            cantidad_solicitada=d.cantidad_solicitada,
+            cantidad_entregada=d.cantidad_entregada,
+        )
+        for d in pedido.detalles
+    ]
+
+
 def _pedido_a_detalle_out(pedido: Pedido) -> PedidoDetalleOut:
     lineas = [
         DetallePedidoLineaOut(
@@ -214,14 +225,7 @@ async def listar_pedidos(
         pedidos = result.scalars().all()
 
         return [
-            _pedido_a_out(pedido).model_copy(update={"lineas_resumen": [
-                LineaResumenOut(
-                    producto_nombre=d.producto.nombre,
-                    cantidad_solicitada=d.cantidad_solicitada,
-                    cantidad_entregada=d.cantidad_entregada,
-                )
-                for d in pedido.detalles
-            ]})
+            _pedido_a_out(pedido).model_copy(update={"lineas_resumen": _lineas_resumen(pedido)})
             for pedido in pedidos
         ]
 
@@ -240,7 +244,10 @@ async def no_entregados_anteriores():
             .options(
                 selectinload(IntentoNoEntregado.pedido)
                 .selectinload(Pedido.cliente)
-                .selectinload(Cliente.comuna)
+                .selectinload(Cliente.comuna),
+                selectinload(IntentoNoEntregado.pedido)
+                .selectinload(Pedido.detalles)
+                .selectinload(DetallePedido.producto),
             )
             .order_by(IntentoNoEntregado.id)
         )
@@ -259,6 +266,7 @@ async def no_entregados_anteriores():
                     "resultado_en": i.creado_en,
                     "reagendado_para": None,
                     "entrega_ajustada": False,
+                    "lineas_resumen": _lineas_resumen(i.pedido),
                 }
             )
             for i in intentos
