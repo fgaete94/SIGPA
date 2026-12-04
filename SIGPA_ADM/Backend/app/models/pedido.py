@@ -60,6 +60,9 @@ class Pedido(Base):
     entrega_latitud: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
     entrega_longitud: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
     entrega_precision_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Transferencias por cobrar: cuándo y quién la marcó como pagada (a mano, desde "Por cobrar").
+    pagado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    pagado_por: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # true si lo entregado difiere de lo pedido; el total ya considera lo entregado.
     entrega_ajustada: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
