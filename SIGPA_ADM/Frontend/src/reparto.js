@@ -89,10 +89,10 @@ export function estadoRuta(paradas, siguiente) {
 // cuerpo: lo que se envía a POST /repartidor/paradas/{id}/resultado ({ resultado, medio_pago, lineas }).
 export function paradaMarcada(parada, cuerpo, ahora = new Date()) {
   if (cuerpo.resultado === 'entregado') {
-    return { ...parada, estado: 'entregado', medio_pago: cuerpo.medio_pago ?? null, resultado_en: ahora.toISOString() };
+    return { ...parada, estado: 'entregado', medio_pago: cuerpo.medio_pago ?? null, resultado_en: ahora.toISOString(), ...(cuerpo.comentario ? { comentario_entrega: cuerpo.comentario } : {}) };
   }
   if (cuerpo.resultado === 'no_entregado') {
-    return { ...parada, estado: 'no_entregado', medio_pago: null, resultado_en: ahora.toISOString() };
+    return { ...parada, estado: 'no_entregado', medio_pago: null, resultado_en: ahora.toISOString(), ...(cuerpo.comentario ? { comentario_entrega: cuerpo.comentario } : {}) };
   }
   // Corregir: vuelve a estar por entregar, como lo deja el backend.
   return { ...parada, estado: 'en_despacho', medio_pago: null, resultado_en: null, entrega_ajustada: false };

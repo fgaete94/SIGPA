@@ -53,6 +53,13 @@ class Pedido(Base):
     # Cuándo se marcó el resultado de la parada (entregado o no entregado), en UTC.
     resultado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
     reagendado_para: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Registro de la entrega desde el celular: comentario opcional, cuándo se apretó el botón
+    # (marcado_en, hora del celular; resultado_en es cuándo llegó al servidor) y dónde estaba (GPS).
+    comentario_entrega: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    marcado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    entrega_latitud: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
+    entrega_longitud: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
+    entrega_precision_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # true si lo entregado difiere de lo pedido; el total ya considera lo entregado.
     entrega_ajustada: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
