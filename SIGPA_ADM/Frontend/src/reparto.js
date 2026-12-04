@@ -13,6 +13,7 @@ export const mismaDireccion = (despacho, delCliente) => !despacho || normalizar(
 
 export function rutaEnCurso(pedidos, clientes = [], hoy = hoyChile()) {
   const direccionCliente = new Map(clientes.map(c => [c.id, c.direccion]));
+  const formatoCliente = new Map(clientes.map(c => [c.id, c.formato_bidon]));
   const activos = pedidos.filter(p => EN_CURSO.includes(p.estado) && p.orden_entrega != null);
   // Sin id de ruta, lo resuelto hoy es lo que se considera de esta ruta. Si ya se planificó otra el mismo día, su parada con ese número manda.
   const lugar = p => `${p.viaje ?? ''}|${p.orden_entrega}`;
@@ -21,7 +22,7 @@ export function rutaEnCurso(pedidos, clientes = [], hoy = hoyChile()) {
   const resueltosHoy = pedidos.filter(p => resuelta(p) && p.orden_entrega != null && momento(p) && diaChile(momento(p)) === hoy && !ocupados.has(lugar(p)));
   const paradas = [...activos, ...resueltosHoy]
     // Igual que el backend al planificar: la dirección del pedido y, si no tiene, la del cliente.
-    .map(p => ({ ...p, direccion: p.direccion_despacho || direccionCliente.get(p.cliente_id) || null, usaDireccionCliente: mismaDireccion(p.direccion_despacho, direccionCliente.get(p.cliente_id)) }))
+    .map(p => ({ ...p, direccion: p.direccion_despacho || direccionCliente.get(p.cliente_id) || null, usaDireccionCliente: mismaDireccion(p.direccion_despacho, direccionCliente.get(p.cliente_id)), formato_bidon: formatoCliente.get(p.cliente_id) || 'pet' }))
     .sort((a, b) => ordenViaje(a, b) || a.id - b.id);
   // Cada planificación numera desde 1 en cada viaje: un número repetido dentro de un viaje indica pedidos de más de una ruta.
   const repetidos = agruparPorViaje(paradas.filter(p => !resuelta(p))).flatMap(({ viaje, paradas: delViaje }) => {

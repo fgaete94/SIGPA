@@ -219,6 +219,7 @@ function VentanaCombustible({ registros, onCambio, onCerrar }) {
   const [cargando, setCargando] = useState(false);
   const [monto, setMonto] = useState('');
   const [medio, setMedio] = useState('');
+  const [foto, setFoto] = useState(null);
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const { cargas, noCargo } = resumenCombustible(registros);
@@ -234,11 +235,16 @@ function VentanaCombustible({ registros, onCambio, onCerrar }) {
     const valor = leerMonto(monto);
     if (!valor) return setError('Escribe el monto en pesos. Ejemplo: 20000');
     if (!medio) return setError('Elige cómo pagaste.');
-    if (await enviar('/repartidor/combustible', { method: 'POST', body: JSON.stringify({ cargo: true, monto: valor, medio_pago: medio }) })) onCerrar();
+    let cuerpo = { cargo: true, monto: valor, medio_pago: medio };
+    if (foto) {
+      try { cuerpo = { ...cuerpo, foto_base64: await comprimirFoto(foto), foto_tipo: 'image/jpeg' }; }
+      catch (e) { return setError(e.message); }
+    }
+    if (await enviar('/repartidor/combustible', { method: 'POST', body: JSON.stringify(cuerpo) })) onCerrar();
   }
   return createPortal(<div className="modal" role="dialog" aria-modal="true" aria-labelledby="combustible-titulo"><section className="ventana-combustible">
     <h2 id="combustible-titulo">Combustible de hoy</h2>
-    {cargas.length > 0 && <ul className="cargas">{cargas.map(r => <li key={r.id}><span>{textoCarga(r)}</span><button type="button" className="enlace" disabled={ocupado} onClick={() => enviar(`/repartidor/combustible/${r.id}`, { method: 'DELETE' })}>Quitar</button></li>)}</ul>}
+    {cargas.length > 0 && <ul className="cargas">{cargas.map(r => <li key={r.id}><span>{textoCarga(r)}{r.tiene_foto && ' · con boleta'}</span><button type="button" className="enlace" disabled={ocupado} onClick={() => enviar(`/repartidor/combustible/${r.id}`, { method: 'DELETE' })}>Quitar</button></li>)}</ul>}
     {noCargo && <p className="muted">Informaste que hoy no cargaste.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {!cargando ? <>
@@ -252,6 +258,7 @@ function VentanaCombustible({ registros, onCambio, onCerrar }) {
       <label>¿Cuánto cargaste?<input autoFocus inputMode="numeric" placeholder="20000" value={monto} disabled={ocupado} onChange={e => setMonto(e.target.value)}/></label>
       <p className="etiqueta-pago"><strong>¿Cómo pagaste?</strong></p>
       <div className="medios-combustible">{MEDIOS_COMBUSTIBLE.map(([clave, nombre]) => <button type="button" key={clave} aria-pressed={medio === clave} disabled={ocupado} onClick={() => setMedio(clave)}>{nombre}</button>)}</div>
+      <label className="boton foto-boleta">{foto ? 'Foto lista ✓ (cambiar)' : 'Foto de la boleta (opcional)'}<input type="file" accept="image/*" capture="environment" hidden disabled={ocupado} onChange={e => setFoto(e.target.files?.[0] || null)}/></label>
       <div className="tarjeta-acciones">
         <button type="button" disabled={ocupado} onClick={() => setCargando(false)}>Volver</button>
         <button className="primary" disabled={ocupado}>{ocupado ? 'Guardando…' : 'Guardar'}</button>

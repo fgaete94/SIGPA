@@ -58,6 +58,8 @@ class ParadaOut(BaseModel):
     estado: EstadoPedido
     cliente_nombre: str | None
     cliente_telefono: str | None
+    # Formato del bidón de 20 L del cliente (pet, torre, poli): para saber qué cargar.
+    formato_bidon: str = "pet"
     direccion: str | None
     latitud: float | None
     longitud: float | None
@@ -113,6 +115,9 @@ class CargaCombustibleIn(BaseModel):
     cargo: bool
     monto: int | None = Field(default=None, gt=0, le=9_999_999)
     medio_pago: Literal["efectivo", "tarjeta"] | None = None
+    # Foto de la boleta en base64 (sin "data:"), opcional.
+    foto_base64: str | None = None
+    foto_tipo: Literal["image/jpeg", "image/png", "image/webp"] | None = None
 
 
 class CargaCombustibleOut(BaseModel):
@@ -122,7 +127,23 @@ class CargaCombustibleOut(BaseModel):
     cargo: bool
     monto: float | None
     medio_pago: str | None
+    tiene_foto: bool = False
     creado_en: datetime
+    # Si la foto no se pudo guardar, la carga queda igual y se avisa.
+    aviso: str | None = None
+
+
+def _carga_out(carga: CargaCombustible, aviso: str | None = None) -> CargaCombustibleOut:
+    return CargaCombustibleOut(
+        id=carga.id,
+        repartidor_id=carga.repartidor_id,
+        cargo=carga.cargo,
+        monto=carga.monto,
+        medio_pago=carga.medio_pago,
+        tiene_foto=bool(carga.foto_path),
+        creado_en=carga.creado_en,
+        aviso=aviso,
+    )
 
 
 class CombustibleRepartidorOut(BaseModel):
@@ -149,6 +170,7 @@ def _parada_out(pedido: Pedido) -> ParadaOut:
         estado=pedido.estado,
         cliente_nombre=_nombre_cliente(cliente),
         cliente_telefono=cliente.telefono if cliente else None,
+        formato_bidon=(cliente.formato_bidon if cliente else None) or "pet",
         direccion=pedido.direccion_despacho or (cliente.direccion if cliente else None),
         latitud=pedido.latitud,
         longitud=pedido.longitud,
@@ -263,7 +285,7 @@ async def combustible_del_periodo(desde: date = Query(...), hasta: date = Query(
             .where(dia >= desde, dia <= hasta)
             .order_by(CargaCombustible.creado_en, CargaCombustible.id)
         )
-        return result.scalars().all()
+        return [_carga_out(c) for c in result.scalars()]
 
 
 @router_admin.get("/rutas/combustible", response_model=list[CombustibleRepartidorOut])
@@ -282,7 +304,7 @@ async def combustible_de_hoy():
     return [
         CombustibleRepartidorOut(
             repartidor=nombre,
-            registros=[CargaCombustibleOut.model_validate(c) for c in cargas],
+            registros=[_carga_out(c) for c in cargas],
         )
         for nombre, cargas in por_repartidor.items()
     ]
@@ -525,11 +547,15 @@ async def mi_combustible_de_hoy(current_user: dict = Depends(require_repartidor)
             )
             .order_by(CargaCombustible.creado_en, CargaCombustible.id)
         )
-        return result.scalars().all()
+        return [_carga_out(c) for c in result.scalars()]
 
 
 @router_repartidor.post("/combustible", response_model=CargaCombustibleOut, status_code=status.HTTP_201_CREATED)
-async def informar_combustible(datos: CargaCombustibleIn, current_user: dict = Depends(require_repartidor)):
+async def informar_combustible(
+    datos: CargaCombustibleIn,
+    current_user: dict = Depends(require_repartidor),
+    authorization: str | None = Header(None),
+):
     if datos.cargo and (datos.monto is None or datos.medio_pago is None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -540,18 +566,30 @@ async def informar_combustible(datos: CargaCombustibleIn, current_user: dict = D
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Si no cargaste, no corresponde informar monto ni método de pago.",
         )
+    foto = _leer_foto(datos) if datos.cargo else None
     async with SessionLocal() as session:
         repartidor = await _repartidor_actual(session, current_user)
+        ahora = datetime.utcnow()
+        ruta_foto, aviso = None, None
+        if foto is not None:
+            contenido, tipo = foto
+            ruta_foto = f"{repartidor.id}/combustible-{ahora:%Y%m%d-%H%M%S}-{ahora.microsecond:06d}.{TIPOS_FOTO[tipo]}"
+            try:
+                await _subir_foto(authorization, ruta_foto, contenido, tipo)
+            except HTTPException:
+                ruta_foto = None
+                aviso = "La carga quedó guardada, pero la foto de la boleta no se pudo subir."
         carga = CargaCombustible(
             repartidor_id=repartidor.id,
             cargo=datos.cargo,
             monto=datos.monto,
             medio_pago=datos.medio_pago,
-            creado_en=datetime.utcnow(),
+            foto_path=ruta_foto,
+            creado_en=ahora,
         )
         session.add(carga)
         await session.commit()
-        return carga
+        return _carga_out(carga, aviso)
 
 
 @router_repartidor.delete("/combustible/{id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -811,10 +849,23 @@ async def foto_del_gasto(id: int, authorization: str | None = Header(None)):
         gasto = await session.get(GastoOperacional, id)
     if gasto is None or not gasto.foto_path:
         raise HTTPException(status_code=404, detail="Este gasto no tiene foto")
+    return await _foto_de_storage(gasto.foto_path, authorization)
+
+
+@router_admin.get("/rutas/combustible/{id}/foto")
+async def foto_del_combustible(id: int, authorization: str | None = Header(None)):
+    async with SessionLocal() as session:
+        carga = await session.get(CargaCombustible, id)
+    if carga is None or not carga.foto_path:
+        raise HTTPException(status_code=404, detail="Esta carga no tiene foto")
+    return await _foto_de_storage(carga.foto_path, authorization)
+
+
+async def _foto_de_storage(ruta: str, authorization: str | None) -> Response:
     try:
         async with _cliente_storage() as cliente:
             respuesta = await cliente.get(
-                f"{settings.SUPABASE_URL}/storage/v1/object/authenticated/{BUCKET_BOLETAS}/{gasto.foto_path}",
+                f"{settings.SUPABASE_URL}/storage/v1/object/authenticated/{BUCKET_BOLETAS}/{ruta}",
                 headers=_headers_storage(authorization),
             )
     except httpx.HTTPError:

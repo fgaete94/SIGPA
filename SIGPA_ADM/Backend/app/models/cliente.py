@@ -36,6 +36,8 @@ class Cliente(Base):
     activo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     opt_out_whatsapp: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     notas: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Formato del bidón de 20 L que se le lleva: pet (normal), torre o poli (constructoras).
+    formato_bidon: Mapped[str] = mapped_column(String(10), nullable=False, default="pet", server_default="pet")
     creado_en: Mapped[datetime] = mapped_column(
         DateTime(timezone=False), nullable=False, server_default=func.now()
     )

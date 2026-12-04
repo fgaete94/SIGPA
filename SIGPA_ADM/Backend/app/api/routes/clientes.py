@@ -36,6 +36,7 @@ def _cliente_a_out(cliente: Cliente) -> ClienteOut:
         dia_reparto=cliente.dia_reparto,
         activo=cliente.activo,
         opt_out_whatsapp=cliente.opt_out_whatsapp,
+        formato_bidon=cliente.formato_bidon or "pet",
         latitud=cliente.latitud,
         longitud=cliente.longitud,
     )

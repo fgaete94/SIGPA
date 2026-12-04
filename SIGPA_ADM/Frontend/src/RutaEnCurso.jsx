@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useCerrarAlSalir } from './cerrarAlSalir';
 import { api, apiBlob } from './api';
 import { confirmar } from './confirmar';
-import { DISTANCIA_LEJOS_M, distanciaMetros, textoDistancia, textoHoras } from './registroEntrega';
+import { DISTANCIA_LEJOS_M, cargaPorProducto, distanciaMetros, textoDistancia, textoHoras } from './registroEntrega';
 import { hoyChile } from './fechas.js';
 import { ETIQUETA_ESTADO, despachables, enDespacho, resuelta } from './estados';
 import HojaDeRuta from './HojaDeRuta';
@@ -120,11 +120,17 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
 // Lo que informó cada repartidor sobre el combustible de hoy. Se recarga junto con los pedidos (revision).
 function CombustibleDeHoy({ revision }) {
   const [filas, setFilas] = useState([]);
+  const [error, setError] = useState('');
+  async function verBoleta(id) {
+    const ventana = window.open('', '_blank');
+    try { const blob = await apiBlob(`/rutas/combustible/${id}/foto`); ventana.location = URL.createObjectURL(blob); }
+    catch (e) { ventana?.close(); setError(`No se pudo abrir la boleta: ${e.message}`); }
+  }
   useEffect(() => { api('/rutas/combustible').then(setFilas).catch(() => setFilas([])); }, [revision]);
   if (!filas.length) return null;
-  return <div className="combustible-admin no-print">{filas.map(f => {
+  return <div className="combustible-admin no-print">{error && <p role="alert" className="error">{error}</p>}{filas.map(f => {
     const { cargas, total, noCargo } = resumenCombustible(f.registros);
-    return <p key={f.repartidor}><strong>Combustible · {f.repartidor}:</strong> {noCargo ? 'no cargó hoy' : cargas.map(textoCarga).join(' | ')}{cargas.length > 1 && ` (total ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(total)})`}</p>;
+    return <p key={f.repartidor}><strong>Combustible · {f.repartidor}:</strong> {noCargo ? 'no cargó hoy' : cargas.map((c, i) => <React.Fragment key={c.id}>{i > 0 && ' | '}{textoCarga(c)}{c.tiene_foto && <> · <button className="enlace" onClick={() => verBoleta(c.id)}>Ver boleta</button></>}</React.Fragment>)}{cargas.length > 1 && ` (total ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(total)})`}</p>;
   })}</div>;
 }
 
@@ -227,7 +233,7 @@ function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, 
   return <>
     {(titulo || porDespachar > 0 || despachados > 0 || listas > 0) && <div className={`encabezado-ruta${titulo ? ' franja-curso' : ''}${terminada ? ' terminada' : ''}`} style={{ '--avance': `${paradas.length ? (listas / paradas.length) * 100 : 0}%` }}>
       {titulo && <span className="ruta-agua" aria-hidden="true"/>}
-      {titulo && <h3 className="viaje-titulo">{titulo}<small>{listas} de {paradas.length} {paradas.length === 1 ? 'parada' : 'paradas'}</small></h3>}
+      {titulo && <h3 className="viaje-titulo">{titulo}<small>{listas} de {paradas.length} {paradas.length === 1 ? 'parada' : 'paradas'}{cargaPorProducto(paradas) && ` · Cargar: ${cargaPorProducto(paradas)}`}</small></h3>}
       {orden && <span className="orden-vuelta no-print">
         <button disabled={orden.moviendo || orden.primera} aria-label={`Subir la ruta ${viaje.viaje}: sale antes`} title="Que salga antes" onClick={orden.onSubir}>↑</button>
         <button disabled={orden.moviendo || orden.ultima} aria-label={`Bajar la ruta ${viaje.viaje}: sale después`} title="Que salga después" onClick={orden.onBajar}>↓</button>

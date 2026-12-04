@@ -36,7 +36,7 @@ test('teléfono repetido con otro formato se rechaza; fijo se acepta con aviso',
 });
 test('cliente nuevo: activo por defecto, con día de reparto, comuna, sector y teléfono normalizado', () => {
   const form = { ...clienteForm(), nombre: ' Marta ', telefono: '9 4444 5555', direccion: 'Freire 455', dia_reparto: 'Miercoles', comuna_id: '1', sector_id: '3', tipo_cliente_id: '2' };
-  assert.deepEqual(nuevoCliente(form, [cliente]), { datos: { nombre: 'Marta', apellido_paterno: null, apellido_materno: null, telefono: '56944445555', direccion: 'Freire 455', tipo_cliente_id: 2, comuna_id: 1, sector_id: 3, dia_reparto: 'Miercoles', activo: true, opt_out_whatsapp: false } });
+  assert.deepEqual(nuevoCliente(form, [cliente]), { datos: { nombre: 'Marta', apellido_paterno: null, apellido_materno: null, telefono: '56944445555', direccion: 'Freire 455', tipo_cliente_id: 2, comuna_id: 1, sector_id: 3, dia_reparto: 'Miercoles', activo: true, opt_out_whatsapp: false, formato_bidon: 'pet' } });
   assert.match(nuevoCliente({ ...form, telefono: '+56911111111' }, [cliente]).error, /Ana Rojas \(#7\)/);
   assert.equal(nuevoCliente({ ...form, nombre: '' }).error, 'El nombre es obligatorio.');
 });
