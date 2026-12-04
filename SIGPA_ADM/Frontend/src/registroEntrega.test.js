@@ -42,3 +42,15 @@ test('misma dirección del cliente (para "Usar esta ubicación")', async () => {
   assert.equal(mismaDireccion('av borgoño 123', 'Av. Borgoño 123'), true);
   assert.equal(mismaDireccion('Libertad 900, oficina', 'Av. Borgoño 123'), false);
 });
+
+test('detalle corto del pedido para Despachos', async () => {
+  const { textoDetalle } = await import('./registroEntrega.js');
+  assert.equal(textoDetalle([
+    { producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 1 },
+    { producto_nombre: 'Bidón 12L Recarga', cantidad_solicitada: 1 },
+    { producto_nombre: 'Dispensador USB', cantidad_solicitada: 1 },
+    { producto_nombre: 'Dispensador Básico', cantidad_solicitada: 2 },
+  ]), '1x20L 1x12L 1 Usb 2 Disp. Básico');
+  assert.equal(textoDetalle([{ producto_nombre: 'Promo Dispensador USB + 2 Bidones', cantidad_solicitada: 1 }, { producto_nombre: 'Bidón 20L Recarga', cantidad_solicitada: 3, cantidad_entregada: 2 }]), '1 Usb 4x20L');
+  assert.equal(textoDetalle([{ producto_nombre: 'Bidón 20L Nuevo', cantidad_solicitada: 2 }]), '2x20L nuevo');
+});

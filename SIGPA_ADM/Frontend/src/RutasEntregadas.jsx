@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import MapaRuta from './MapaRuta';
 import { resumenEntregas, textoResultado } from './reparto';
+import { textoDetalle } from './registroEntrega';
 import { rutasDeLaSemana } from './datosRutas';
 import { agruparPorViaje } from './viajes';
 
@@ -58,12 +59,13 @@ function RutaDelDia({ ruta }) {
           {res.noEntregadas > 0 && <p className="ruta-hoy-fallas">{res.noEntregadas} no {res.noEntregadas === 1 ? 'entregado' : 'entregados'}</p>}
         </div>
         <div className="table entregas-dia"><table className="tabla-movil">
-          <thead><tr><th>Orden</th><th>Cliente</th><th>Dirección</th><th className="num">Total</th><th>Resultado</th></tr></thead>
+          <thead><tr><th>Orden</th><th>Cliente</th><th>Dirección</th><th className="num">Total</th><th>Detalle</th><th>Resultado</th></tr></thead>
           <tbody>{g.paradas.map((p, i) => <tr key={p.id} className={p.estado === 'entregado' ? 'fila-entregada' : 'fila-no-entregada'}>
             <td data-label="Orden" className="parada-num">{i + 1}</td>
             <td data-label="Cliente">{p.cliente_nombre || `Cliente ${p.cliente_id}`}</td>
             <td data-label="Dirección">{p.direccion || 'Sin dirección registrada'}</td>
             <td data-label="Total" className="num">{dinero(p.total)}</td>
+            <td data-label="Detalle" className="detalle-pedido">{textoDetalle(p.lineas) || '—'}</td>
             <td data-label="Resultado"><span className={`badge ${p.estado}`}>{textoResultado(p)}</span></td>
           </tr>)}</tbody>
         </table></div>
