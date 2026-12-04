@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api';
+import { confirmar } from './confirmar';
 import { logout } from './auth';
 import { siguienteParada } from './capasMapa';
 import { MEDIOS_COMBUSTIBLE, etiquetaCombustible, leerMonto, resumenCombustible, textoCarga } from './combustible';
@@ -163,7 +164,7 @@ export default function VistaRepartidor({ session, onLogout }) {
     <header className="repartidor-cabecera">
       <img src="/marca/logo-blanco.svg" alt="Agua DM" width="2320" height="2280"/>
       <div><small>Repartidor</small><strong>{datos?.repartidor?.nombre || session.user.email}</strong></div>
-      <button onClick={async () => { if (cola.length && !window.confirm(`Tienes ${cola.length === 1 ? '1 parada' : `${cola.length} paradas`} sin enviar. Si sales ahora, quedan guardadas en este celular y se envían cuando vuelvas a entrar con señal. ¿Salir igual?`)) return; await logout(); onLogout(); }}>Salir</button>
+      <button onClick={async () => { if (cola.length && !(await confirmar(`Tienes ${cola.length === 1 ? '1 parada' : `${cola.length} paradas`} sin enviar. Si sales ahora, quedan guardadas en este celular y se envían cuando vuelvas a entrar con señal. ¿Salir igual?`, { titulo: 'Paradas sin enviar', aceptar: 'Salir igual', peligro: true }))) return; await logout(); onLogout(); }}>Salir</button>
     </header>
     <main>
       {error && <p role="alert" className="error">{error}</p>}
