@@ -296,11 +296,17 @@ async def actualizar_cliente(
                     cliente.direccion
                 ):
                     continue
-                if pedido.latitud == cliente.latitud and pedido.longitud == cliente.longitud:
+                if (
+                    pedido.latitud == cliente.latitud
+                    and pedido.longitud == cliente.longitud
+                    and pedido.motivo_revision_direccion is None
+                ):
                     continue
                 pedidos_actualizados.append((pedido, construir_snapshot(pedido)))
                 pedido.latitud = cliente.latitud
                 pedido.longitud = cliente.longitud
+                # Con la ubicación corregida a mano ya no queda "Dirección por revisar".
+                pedido.motivo_revision_direccion = None
                 pedido.actualizado_en = datetime.utcnow()
 
         await session.commit()

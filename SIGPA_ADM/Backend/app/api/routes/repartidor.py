@@ -416,6 +416,9 @@ async def _deshacer_resultado(session: AsyncSession, pedido: Pedido) -> None:
     pedido.resultado_en = None
     pedido.entrega_ajustada = False
     _limpiar_registro(pedido)
+    # Si ya se había marcado como pagada, el nuevo resultado hay que cobrarlo de nuevo.
+    pedido.pagado_en = None
+    pedido.pagado_por = None
     pedido.actualizado_en = datetime.utcnow()
 
 
@@ -608,6 +611,8 @@ class GastoOut(BaseModel):
     motivo: str
     tiene_foto: bool
     creado_en: datetime
+    # Si la foto no se pudo guardar, el gasto queda igual y se avisa.
+    aviso: str | None = None
 
 
 class CierreAdminOut(CierreOut):
@@ -717,10 +722,15 @@ async def registrar_gasto(
         repartidor = await _repartidor_actual(session, current_user)
         ahora = datetime.utcnow()
         ruta_foto = None
+        aviso = None
         if foto is not None:
             contenido, tipo = foto
             ruta_foto = f"{repartidor.id}/{ahora:%Y%m%d-%H%M%S}-{ahora.microsecond:06d}.{TIPOS_FOTO[tipo]}"
-            await _subir_foto(authorization, ruta_foto, contenido, tipo)
+            try:
+                await _subir_foto(authorization, ruta_foto, contenido, tipo)
+            except HTTPException:
+                ruta_foto = None
+                aviso = "El gasto quedó guardado, pero la foto de la boleta no se pudo subir."
         gasto = GastoOperacional(
             repartidor_id=repartidor.id,
             monto=datos.monto,
@@ -730,7 +740,7 @@ async def registrar_gasto(
         )
         session.add(gasto)
         await session.commit()
-        return _gasto_out(gasto)
+        return _gasto_out(gasto).model_copy(update={"aviso": aviso})
 
 
 @router_repartidor.delete("/gastos/{id}", status_code=status.HTTP_204_NO_CONTENT)

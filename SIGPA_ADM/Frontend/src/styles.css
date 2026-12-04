@@ -1093,3 +1093,9 @@ td.celda-acciones button+button{margin-left:6px}
 .ventana-confirmar p{margin:8px 0 0;line-height:1.45}
 .ventana-confirmar .actions{margin-top:18px}
 button.peligro{background:#c0392b;border-color:#c0392b;color:#fff}
+.cobro-cliente{border:1px solid var(--linea,#dde3ea);border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}
+.cobro-cliente header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.cobro-cliente header>div{flex:1;min-width:160px}
+.cobro-cliente h3{margin:0}
+.cobro-cliente ul{margin:8px 0 0;padding:0;list-style:none}
+.cobro-cliente li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-top:1px dashed var(--linea,#dde3ea);font-size:.92rem}

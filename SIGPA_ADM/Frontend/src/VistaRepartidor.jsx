@@ -269,7 +269,10 @@ function FilaCantidad({ linea: l, detalle, enviando, onCambio }) {
   </div>;
 }
 
-function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onComoLlegar, enviando, onMarcar }) {
+function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onComoLlegar, enviando: guardandoParada, onMarcar }) {
+  // Mientras espera el GPS (hasta 2,5 s) la tarjeta ya cuenta como enviando: un segundo toque no vuelve a enviar.
+  const [esperandoGps, setEsperandoGps] = useState(false);
+  const enviando = guardandoParada || esperandoGps;
   // paso: null (botones), 'total' (¿se entregó todo?), 'ajustar' (cuánto entregó), 'pago' (elegir el método) o 'no' (confirmar que no se pudo entregar).
   const [paso, cambiarPaso] = useState(null);
   const [form, setForm] = useState([]);
@@ -281,14 +284,17 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
   // mostrar esta tarjeta para no quedar mirando otra parada. Solo cuando lo hizo el repartidor.
   const tarjeta = useRef(null);
   const volver = useRef(false);
-  const setPaso = valor => { volver.current = true; cambiarPaso(valor); };
+  const setPaso = valor => { volver.current = true; if (valor === null) gps.current = null; cambiarPaso(valor); };
   const marcar = async cuerpo => {
     volver.current = true;
     if (cuerpo.resultado === null) { gps.current = null; return onMarcar(cuerpo); }
     // La hora es la del momento en que apretó el botón, aunque se envíe más tarde.
+    if (esperandoGps) return;
     const ahora = new Date();
+    setEsperandoGps(true);
     const posicion = gps.current ? await Promise.race([gps.current, new Promise(r => setTimeout(() => r(null), 2500))]) : null;
     gps.current = null;
+    setEsperandoGps(false);
     onMarcar({ ...cuerpo, ...datosRegistro({ comentario, gps: posicion, ahora }) });
     setComentario('');
   };
@@ -404,15 +410,17 @@ function VentanaCierre({ onCerrar }) {
   }
   async function guardarGasto(e) {
     e.preventDefault();
+    let avisoGasto = '';
     const valor = leerMonto(monto);
     if (!valor) return setError('Escribe el monto en pesos. Ejemplo: 5000');
     if (!motivo.trim()) return setError('Escribe en qué se gastó.');
     const ok = await enviar(async () => {
       const cuerpo = { monto: valor, motivo: motivo.trim() };
       if (foto) { cuerpo.foto_base64 = await comprimirFoto(foto); cuerpo.foto_tipo = 'image/jpeg'; }
-      await api('/repartidor/gastos', { method: 'POST', body: JSON.stringify(cuerpo) });
+      const g = await api('/repartidor/gastos', { method: 'POST', body: JSON.stringify(cuerpo) });
+      avisoGasto = g?.aviso || 'Gasto guardado.';
     });
-    if (ok) { setMonto(''); setMotivo(''); setFoto(null); setAviso('Gasto guardado.'); }
+    if (ok) { setMonto(''); setMotivo(''); setFoto(null); setAviso(avisoGasto); }
   }
   async function guardarComentario(e) {
     e.preventDefault();
