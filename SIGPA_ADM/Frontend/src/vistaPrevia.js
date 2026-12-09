@@ -60,7 +60,7 @@ export function viajesVista(estado) {
     return { grupos: grupos.map(g => ({ ...g, peso_kg: intacta ? g.peso_kg : null, termina_en: intacta ? g.termina_en : null })), problemas: [] };
   }
   const pesos = grupos.map(g => g.paradas.reduce((suma, p) => suma + p.peso_kg, 0));
-  const destinos = terminaEn(pesos);
+  const destinos = terminaEn(pesos, estado.casa);
   return {
     grupos: grupos.map((g, i) => ({ ...g, peso_kg: pesos[i], termina_en: destinos[i] })),
     problemas: grupos.some(g => g.viaje == null) ? [] : problemasViajes(pesos),
@@ -74,6 +74,7 @@ export function datosConfirmar(estado, forzar = false) {
   const numero = new Map(viajesVista(estado).grupos.map(g => [g.viaje, g.numero]));
   return {
     ...(forzar && { forzar: true }),
+    ...(typeof estado.casa === 'boolean' && { termina_en_casa: estado.casa }),
     paradas: estado.paradas.map(({ pedido_id, viaje = null, latitud, longitud, version }) => ({ pedido_id, ...(viaje != null && { viaje: numero.get(viaje) }), latitud, longitud, version })),
     sin_resolver: estado.sinResolver.map(({ pedido_id, motivo, version }) => ({ pedido_id, motivo, version })),
   };

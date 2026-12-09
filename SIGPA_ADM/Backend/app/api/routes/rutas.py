@@ -42,6 +42,9 @@ class PlanificarRutaRequest(BaseModel):
     pedido_ids: list[int] = Field(min_length=1)
     # Historia #87: solo calcula y devuelve la ruta propuesta, sin guardar nada.
     vista_previa: bool = False
+    # La administración elige si la última vuelta termina en la casa del chofer
+    # (n8n la ordena hacia allá). Sin dato, rige la regla del peso.
+    termina_en_casa: bool | None = None
 
 
 class ParadaConfirmadaIn(BaseModel):
@@ -68,6 +71,8 @@ class ConfirmarRutaRequest(BaseModel):
     # Excepción de la administración: confirma aunque se pase del peso o de las
     # vueltas máximas (queda registrado en auditoria con los problemas).
     forzar: bool = False
+    # Lo elegido al calcular la vista previa (ver PlanificarRutaRequest).
+    termina_en_casa: bool | None = None
 
 
 class ReordenarViajesRequest(BaseModel):
@@ -148,7 +153,7 @@ async def actual():
 async def planificar(datos: PlanificarRutaRequest, current_user: dict = Depends(get_current_user)):
     """Genera la ruta con los pedidos indicados (ver ruta_service): llama a
     n8n y, si todo es válido, los confirma con su orden de entrega."""
-    return await planificar_ruta(datos.pedido_ids, current_user.get("email"), datos.vista_previa)
+    return await planificar_ruta(datos.pedido_ids, current_user.get("email"), datos.vista_previa, datos.termina_en_casa)
 
 
 @router.post("/confirmar")
@@ -161,6 +166,7 @@ async def confirmar(datos: ConfirmarRutaRequest, current_user: dict = Depends(ge
         [s.model_dump() for s in datos.sin_resolver],
         current_user.get("email"),
         forzar=datos.forzar,
+        casa=datos.termina_en_casa,
     )
 
 

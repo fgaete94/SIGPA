@@ -42,6 +42,8 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
   const [eleccion, setEleccion] = useState({});
   // Dejar pedidos fuera de la ruta sin borrarlos: pasan a "No entregados" y se reagendan desde Pedidos.
   const [apartando, setApartando] = useState(false);
+  // Se pregunta antes de calcular: si la última ruta termina en la casa del chofer, n8n la ordena hacia allá.
+  const [casa, setCasa] = useState(null);
   async function apartar(ids) {
     if (!ids.length) return;
     const texto = ids.length === 1 ? `el pedido #${ids[0]}` : `los ${ids.length} pedidos marcados`;
@@ -84,7 +86,7 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
   async function calcular() {
     setPlanning(true); onPlanificando(true); setError(null); setAviso(''); setResult(null); setVista(null); setErrorVista(null);
     const pesos = Object.fromEntries(pendientes.map(p => [p.pedido_id, p.peso_kg]));
-    try { setVista(estadoVistaPrevia(await api('/rutas/planificar', { method: 'POST', body: JSON.stringify({ pedido_ids: selected, vista_previa: true }) }), pesos)); }
+    try { setVista({ ...estadoVistaPrevia(await api('/rutas/planificar', { method: 'POST', body: JSON.stringify({ pedido_ids: selected, vista_previa: true, termina_en_casa: casa }) }), pesos), casa }); }
     catch (e) { setError({ mensaje: e.message, detalles: detallesErrorRuta(e) }); onPlanificando(false); }
     finally { setPlanning(false); }
   }
@@ -161,7 +163,12 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
             return <span key={n} className={`carga-tramo${lleno > 0 ? ' con-carga' : ''}`}><i style={{ width: `${lleno * 100}%` }}/><small>Ruta {n + 1}</small></span>;
           })}
         </div>}
-        <button className="primary" disabled={!selected.length || planning || busy || !!vista} onClick={calcular}>{planning ? 'Calculando… (puede tardar hasta 2 minutos)' : `Calcular ruta (${selected.length})`}</button>
+        <fieldset className="pregunta-casa" disabled={planning || !!vista}>
+          <legend>¿La última ruta termina en la casa del chofer?</legend>
+          <label><input type="radio" name="termina-casa" checked={casa === true} onChange={() => setCasa(true)}/> Sí, ordenarla hacia su casa</label>
+          <label><input type="radio" name="termina-casa" checked={casa === false} onChange={() => setCasa(false)}/> No, vuelve a la planta</label>
+        </fieldset>
+        <button className="primary" disabled={!selected.length || planning || busy || !!vista || casa === null} title={casa === null ? 'Responde primero si la última ruta termina en la casa del chofer' : undefined} onClick={calcular}>{planning ? 'Calculando… (puede tardar hasta 2 minutos)' : `Calcular ruta (${selected.length})`}</button>
       </div>
     </section>
     {vista && <VistaPreviaRuta estado={vista} pendientes={lista} forzar={forzar} onForzar={setForzar} onCambiar={setVista} onCancelar={cerrarVista} onConfirmar={confirmar} onRecalcular={calcular} guardando={guardando} error={errorVista} repartidores={repartidores} eleccion={eleccion} onRepartidor={(clave, valor) => setEleccion(e => ({ ...e, [clave]: valor }))}/>}

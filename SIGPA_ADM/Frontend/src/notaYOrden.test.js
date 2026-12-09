@@ -31,3 +31,12 @@ test('vueltasCambiadas: solo las vueltas reordenadas, en el orden nuevo', () => 
   assert.deepEqual(vueltasCambiadas(nuevas, guardadas), [{ viaje: 1, pedido_ids: [2, 1] }]);
   assert.deepEqual(vueltasCambiadas(guardadas, guardadas), []);
 });
+
+import { terminaEn } from './viajes.js';
+test('terminaEn: la elección de la administración manda sobre el peso', () => {
+  assert.deepEqual(terminaEn([1000]), ['planta']);
+  assert.deepEqual(terminaEn([1000], true), ['casa']);
+  assert.deepEqual(terminaEn([900, 300], false), ['planta', 'planta']);
+  assert.deepEqual(terminaEn([900, 300]), ['planta', 'casa']);
+  assert.deepEqual(terminaEn([900, 950], true), ['planta', 'casa']);
+});

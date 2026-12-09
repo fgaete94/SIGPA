@@ -45,7 +45,12 @@ export function reemplazarViaje(paradas, viaje, nuevas) {
 }
 
 // Misma regla que el backend: solo el último viaje, si hay al menos 2 y pesa menos que el umbral, termina en casa.
-export const terminaEn = pesos => pesos.map((peso, i) => (pesos.length >= 2 && i === pesos.length - 1 && peso < UMBRAL_CASA_KG ? 'casa' : 'planta'));
+// casa: lo que eligió la administración al preparar la ruta (true/false); manda sobre la regla del peso.
+export const terminaEn = (pesos, casa = null) => pesos.map((peso, i) => {
+  const ultima = i === pesos.length - 1;
+  if (typeof casa === 'boolean') return casa && ultima ? 'casa' : 'planta';
+  return pesos.length >= 2 && ultima && peso < UMBRAL_CASA_KG ? 'casa' : 'planta';
+});
 
 // Reglas que el backend aplica al confirmar (pesos de cada viaje en orden): así se avisa antes de enviar.
 // La administración puede confirmar igual como excepción (POST /rutas/confirmar con forzar).

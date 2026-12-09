@@ -78,6 +78,8 @@ class Pedido(Base):
     motivo_revision: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Indicación del cliente para este pedido (manilla, dejar de poli, horario AM/PM...).
     nota: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Al preparar la ruta: si la última vuelta termina en la casa del chofer (None = regla del peso).
+    termina_en_casa: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     cliente: Mapped["Cliente"] = relationship("Cliente", back_populates="pedidos")
     detalles: Mapped[list["DetallePedido"]] = relationship(
         "DetallePedido", back_populates="pedido", cascade="all, delete-orphan"
