@@ -9,7 +9,8 @@ export const MAX_DIAS_POR_DIA = 45;
 export const MAX_BARRAS_CON_VALOR = 14;
 const semanaDel = dia => (new Date(`${dia}T12:00:00Z`).getUTCDay() + 6) % 7;
 const diaMes = dia => `${Number(dia.slice(8))} ${MESES[Number(dia.slice(5, 7)) - 1]}`;
-const momento = p => p.resultado_en ?? p.actualizado_en;
+// Un no entregado sin resultado_en se apartó desde "Preparar ruta": no fue un intento de entrega.
+const momento = p => (p.estado === 'no_entregado' ? p.resultado_en : p.resultado_en ?? p.actualizado_en);
 
 // Un período sin límite en Reportes ("todo el historial"): parte con el primer pedido resuelto y llega hasta hoy.
 // Pedidos cancelados en un período (sin límite si falta una fecha): cuántos y por cuánto.
