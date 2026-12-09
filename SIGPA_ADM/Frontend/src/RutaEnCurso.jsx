@@ -11,7 +11,7 @@ import { opcionesDescarga } from './hojaRuta';
 import { enlaceComoLlegar, ordenarPorEntrega, rutaEnCurso, textoResultado } from './reparto';
 import { useArrastre } from './Arrastre';
 import { moverA } from './route';
-import { agruparPorViaje, contarViajes, reemplazarViaje, tituloGrupo } from './viajes';
+import { agruparPorViaje, contarViajes, reemplazarViaje, tituloGrupo, vueltasCambiadas } from './viajes';
 import { claveRuta, repartidorDeRuta } from './asignacionRutas';
 import { siguienteParada } from './capasMapa';
 import { resumenCombustible, textoCarga } from './combustible';
@@ -23,7 +23,7 @@ const RECARGA_RUTA_MS = 15000;
 // dónde termina cada viaje (GET /rutas/actual); sin esos datos el encabezado muestra solo el número.
 export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [], activa = true, onActualizar, onEntregar }) {
   const { paradas: guardadas, repetidos, sinUbicacion } = useMemo(() => rutaEnCurso(pedidos, clientes), [pedidos, clientes]);
-  // Reordenar (arrastrando) solo cambia esta vista: impresión y texto. Para guardar otro orden se vuelve a calcular la ruta (#87).
+  // Reordenar arrastrando cambia esta vista; "Guardar orden" lo deja en el servidor y el repartidor lo ve al recargar.
   const [paradas, setParadas] = useState(guardadas);
   // Copia de las paradas al abrir la hoja de ruta: una recarga de datos no la cambia mientras está abierta.
   const [hoja, setHoja] = useState(null);
@@ -52,6 +52,17 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
     document.addEventListener('visibilitychange', recargar);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', recargar); };
   }, [activa, hoja, manual, onActualizar]);
+  // Guarda el orden de cada vuelta que cambió (POST /rutas/reordenar-paradas), con los números de parada que ya tenía.
+  const [guardandoOrden, setGuardandoOrden] = useState(false);
+  const [errorOrden, setErrorOrden] = useState('');
+  async function guardarOrden() {
+    setGuardandoOrden(true); setErrorOrden('');
+    try {
+      for (const v of vueltasCambiadas(paradas, guardadas)) await api('/rutas/reordenar-paradas', { method: 'POST', body: JSON.stringify(v) });
+      onActualizar();
+    } catch (e) { setErrorOrden(`No se pudo guardar el orden: ${e.message}`); }
+    finally { setGuardandoOrden(false); }
+  }
   const moverEnViaje = viaje => (desde, hasta) => setParadas(ps => reemplazarViaje(ps, viaje, moverA(ps.filter(p => (p.viaje ?? null) === viaje), desde, hasta)));
 
   // #70: cuando el camión sale con una ruta, sus confirmados pasan a "en despacho" (uno por uno en el backend).
@@ -106,7 +117,9 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
       {resultado.fallidos.length > 0 && <><p>No se pudieron cambiar:</p><ul>{resultado.fallidos.map(f => <li key={f}>{f}</li>)}</ul></>}
     </div>}
     {repetidos.length > 0 && <p className="notice">Hay pedidos de más de una planificación con el mismo número de parada ({repetidos.map(r => (r.viaje != null ? `ruta ${r.viaje}: ${r.numeros.join(', ')}` : r.numeros.join(', '))).join('; ')}). Revisa el orden antes de entregarla al repartidor o vuelve a planificar esos pedidos.</p>}
-    {manual && <p className="notice">Orden cambiado solo para imprimir o enviar. No se guarda en el servidor: al actualizar los datos vuelve al orden planificado. <button className="no-print enlace" onClick={() => setParadas(guardadas)}>Volver al orden planificado</button></p>}
+    {manual && <div className="notice aviso-orden no-print" role="status"><p>Cambiaste el orden de las paradas. Guárdalo para que el repartidor lo vea al actualizar su ruta.</p>
+      <p className="acciones"><button className="primary" disabled={guardandoOrden} onClick={guardarOrden}>{guardandoOrden ? 'Guardando…' : 'Guardar orden'}</button><button disabled={guardandoOrden} onClick={() => setParadas(guardadas)}>Descartar cambios</button></p></div>}
+    {errorOrden && <p role="alert" className="error no-print">{errorOrden}</p>}
     {verMapa && paradas.length > 0 && <MapaRuta grupos={grupos} foco={foco} avance/>}
     {paradas.length > 0 && !porEntregar.length && <p role="status" className="ok">Ruta terminada: el repartidor marcó todas las paradas.</p>}
     {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)} onActualizar={onActualizar}
@@ -255,6 +268,7 @@ function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, 
           <span className="etiquetas"><span className={`badge ${p.estado}`}>{lista ? textoResultado(p) : ETIQUETA_ESTADO[p.estado]}</span>{p.id === siguienteId && <span className="badge siguiente">Siguiente</span>}</span>
           {lista && <RegistroParada parada={p} onActualizar={onActualizar}/>}
           <small>{p.direccion || 'Sin dirección registrada'}{p.comuna_nombre && !p.direccion?.includes(p.comuna_nombre) && ` · ${p.comuna_nombre}`}{p.cliente_telefono && ` · Tel: ${p.cliente_telefono}`}</small>
+          {p.nota && <small className="nota-cliente">{p.nota}</small>}
         </span>
         <div className="no-print acciones-parada">
           {enlace && !lista && <a className="boton" href={enlace} target="_blank" rel="noopener noreferrer">Cómo llegar</a>}

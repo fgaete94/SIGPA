@@ -73,6 +73,8 @@ class ParadaOut(BaseModel):
     resultado_en: datetime | None
     marcado_en: datetime | None = None
     comentario_entrega: str | None = None
+    # Indicación del cliente al pedir (manilla, horario...).
+    nota: str | None = None
     entrega_ajustada: bool
     lineas: list[DetallePedidoLineaOut]
 
@@ -189,6 +191,7 @@ def _parada_out(pedido: Pedido, empresas: set[int] | frozenset = frozenset()) ->
         resultado_en=pedido.resultado_en,
         marcado_en=pedido.marcado_en,
         comentario_entrega=pedido.comentario_entrega,
+        nota=pedido.nota,
         entrega_ajustada=pedido.entrega_ajustada,
         lineas=[
             DetallePedidoLineaOut(

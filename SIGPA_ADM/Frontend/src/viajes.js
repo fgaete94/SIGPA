@@ -71,3 +71,13 @@ export function resumenPeso(pedidos) {
     excedido: total > CAPACIDAD_KG * MAX_VIAJES,
   };
 }
+
+// Vueltas cuyo orden de paradas cambió respecto del guardado: { viaje, pedido_ids } en el orden nuevo,
+// como lo espera POST /rutas/reordenar-paradas. Las paradas sin vuelta no se guardan.
+export function vueltasCambiadas(paradas, guardadas) {
+  const ids = (lista, viaje) => lista.filter(p => (p.viaje ?? null) === viaje).map(p => p.id);
+  const vueltas = [...new Set(paradas.map(p => p.viaje ?? null))].filter(v => v != null);
+  return vueltas
+    .map(viaje => ({ viaje, pedido_ids: ids(paradas, viaje) }))
+    .filter(({ viaje, pedido_ids }) => pedido_ids.join() !== ids(guardadas, viaje).join());
+}

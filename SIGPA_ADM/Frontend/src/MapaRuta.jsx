@@ -7,7 +7,8 @@ const MARCA_RESULTADO = { entregada: '✓', 'no-entregada': '✗' };
 // grupos: los viajes de la lista. foco: { id, n } para abrir una parada (n cambia con cada clic).
 // avance: marca las paradas entregadas y la siguiente (ruta en curso). extra: otro control junto a los viajes.
 // Leaflet se carga recién al abrir un mapa, para que la página pública no lo descargue.
-export default function MapaRuta({ grupos, foco, avance = false, extra = null }) {
+// numerado: las bolitas llevan siempre su número de parada, también las ya marcadas (vista del repartidor).
+export default function MapaRuta({ grupos, foco, avance = false, extra = null, numerado = false }) {
   const [L, setL] = useState(null);
   const [fallo, setFallo] = useState(false);
   const [solo, setSolo] = useState(null);
@@ -54,7 +55,7 @@ export default function MapaRuta({ grupos, foco, avance = false, extra = null })
     for (const capa of visibles) {
       if (capa.puntos.length > 1) L.polyline(capa.puntos.map(p => [p.latitud, p.longitud]), { color: capa.color, weight: 3, opacity: .75, dashArray: '6 6' }).addTo(dibujo.current);
       for (const p of capa.puntos) {
-        const icono = L.divIcon({ className: '', html: `<div class="marca-mapa ${p.tipo}" style="--color-viaje:${capa.color}">${MARCA_RESULTADO[p.tipo] ?? p.numero}</div>`, iconSize: [26, 26], iconAnchor: [13 - p.desfase * 20, 13] });
+        const icono = L.divIcon({ className: '', html: `<div class="marca-mapa ${p.tipo}" style="--color-viaje:${capa.color}">${numerado ? p.numero : MARCA_RESULTADO[p.tipo] ?? p.numero}</div>`, iconSize: [26, 26], iconAnchor: [13 - p.desfase * 20, 13] });
         const marca = L.marker([p.latitud, p.longitud], { icon: icono, title: `${capa.etiqueta}, parada ${p.numero}${p.resultado ? `: ${p.resultado}` : ''}`, zIndexOffset: (p.tipo === 'siguiente' ? 2000 : 1000) - p.numero }).addTo(dibujo.current).bindPopup(contenidoPopup(capa, p, capas.length > 1));
         marcas.current.set(p.id, marca);
       }
@@ -63,7 +64,7 @@ export default function MapaRuta({ grupos, foco, avance = false, extra = null })
       mapa.current.fitBounds(L.latLngBounds(puntos.map(p => [p.latitud, p.longitud])).pad(0.08), { maxZoom: 16 });
       encuadre.current = claveVista;
     }
-  }, [L, hayPuntos, firma, claveVista]);
+  }, [L, hayPuntos, firma, claveVista, numerado]);
 
   useEffect(() => {
     if (!foco || atendido.current === foco.n || !mapa.current) return;
@@ -85,7 +86,7 @@ export default function MapaRuta({ grupos, foco, avance = false, extra = null })
       {extra}
     </div>}
     {fallo ? <p role="alert" className="error">No se pudo cargar el mapa. Actualiza la página e inténtalo de nuevo.</p> : <div ref={lienzo} className="mapa-lienzo" role="group" aria-label="Mapa de la ruta"/>}
-    <p className="muted mapa-nota">{avance ? 'Verde con ✓: entregada. Rojo con ✗: no entregada. Anillo amarillo: la siguiente.' : `Verde: primera parada${capas.length > 1 ? ' de cada ruta' : ''}. Rojo: última.`} Las líneas unen las paradas en orden, no siguen las calles. El depósito no se muestra.</p>
+    <p className="muted mapa-nota">{numerado ? 'Verde: entregada. Rojo: no entregada. Anillo amarillo: la siguiente. El número es el orden de la ruta.' : avance ? 'Verde con ✓: entregada. Rojo con ✗: no entregada. Anillo amarillo: la siguiente.' : `Verde: primera parada${capas.length > 1 ? ' de cada ruta' : ''}. Rojo: última.`} Las líneas unen las paradas en orden, no siguen las calles. El depósito no se muestra.</p>
     {faltan > 0 && <p className="notice">{faltan === 1 ? '1 parada no tiene coordenadas y no aparece' : `${faltan} paradas no tienen coordenadas y no aparecen`} en el mapa.</p>}
   </div>;
 }

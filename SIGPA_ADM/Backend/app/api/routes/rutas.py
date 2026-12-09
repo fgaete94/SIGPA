@@ -8,6 +8,7 @@ from app.services.ruta_service import (
     confirmar_ruta,
     listar_pendientes,
     planificar_ruta,
+    reordenar_paradas,
     reordenar_viajes,
     ruta_actual,
 )
@@ -73,6 +74,12 @@ class ReordenarViajesRequest(BaseModel):
     orden: list[int] = Field(min_length=1)
     # Solo las vueltas de ese repartidor; sin él, las de la ruta guardada sin filtrar.
     repartidor_id: int | None = None
+
+
+class ReordenarParadasRequest(BaseModel):
+    viaje: int
+    # Todas las paradas de la vuelta, en el orden nuevo (la primera es la parada 1).
+    pedido_ids: list[int] = Field(min_length=1)
 
 
 class ParadaRutaOut(BaseModel):
@@ -155,3 +162,10 @@ async def reordenar(datos: ReordenarViajesRequest, current_user: dict = Depends(
     del centro salga primero). Solo renumera las vueltas; las paradas dentro de
     cada una no cambian."""
     return await reordenar_viajes(datos.orden, datos.repartidor_id, current_user.get("email"))
+
+
+@router.post("/reordenar-paradas")
+async def reordenar_paradas_de_vuelta(datos: ReordenarParadasRequest, current_user: dict = Depends(get_current_user)):
+    """Guarda el orden de las paradas de una vuelta (arrastradas en "Ruta en curso"):
+    el repartidor lo ve al recargar su ruta."""
+    return await reordenar_paradas(datos.viaje, datos.pedido_ids, current_user.get("email"))

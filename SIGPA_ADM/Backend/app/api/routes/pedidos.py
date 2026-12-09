@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -13,11 +13,13 @@ from app.models.detalle_pedido import DetallePedido
 from app.models.enums import DiaSemana, EstadoPedido
 from app.models.pedido import Pedido
 from app.models.producto import Producto
+from app.models.mensaje_whatsapp import MensajeWhatsApp
 from app.models.repartidor import IntentoNoEntregado
 from app.schemas.pedido import (
     LineaResumenOut,
     CambiarEstadoRequest,
     CorregirCoordenadasRequest,
+    EliminarPedidosRequest,
     DetallePedidoLineaOut,
     HistorialEstadoOut,
     PedidoCreate,
@@ -47,6 +49,15 @@ ESTADOS_EDITABLES = {EstadoPedido.PENDIENTE, EstadoPedido.CONFIRMADO, EstadoPedi
 
 # Campos de la revisión de pedido grande (los limpia la ejecutiva).
 CAMPOS_REVISION = {"requiere_revision", "motivo_revision"}
+# Lo que se puede cambiar en cualquier estado sin tocar el pedido en sí.
+CAMPOS_SIEMPRE = CAMPOS_REVISION | {"nota"}
+
+# Se pueden eliminar: lo entregado (o en camino) queda, porque ya es venta o carga del camión.
+ESTADOS_ELIMINABLES = {EstadoPedido.PENDIENTE, EstadoPedido.CONFIRMADO, EstadoPedido.CANCELADO, EstadoPedido.NO_ENTREGADO}
+
+
+def _limpiar_nota(nota: str | None) -> str | None:
+    return " ".join((nota or "").split()) or None
 
 
 def _lineas_snapshot(pedido: Pedido) -> list[dict]:
@@ -96,6 +107,7 @@ def _pedido_a_out(pedido: Pedido) -> PedidoOut:
             else None
         ),
         dia_reparto=pedido.cliente.dia_reparto if pedido.cliente else None,
+        formato_bidon=(pedido.cliente.formato_bidon if pedido.cliente else None) or "pet",
         estado=pedido.estado,
         direccion_despacho=pedido.direccion_despacho,
         total=pedido.total,
@@ -118,6 +130,7 @@ def _pedido_a_out(pedido: Pedido) -> PedidoOut:
         entrega_precision_m=pedido.entrega_precision_m,
         requiere_revision=pedido.requiere_revision,
         motivo_revision=pedido.motivo_revision,
+        nota=pedido.nota,
     )
 
 
@@ -335,6 +348,7 @@ async def crear_pedido(datos: PedidoCreate, current_user: dict = Depends(get_cur
             total=total,
             latitud=datos.latitud,
             longitud=datos.longitud,
+            nota=_limpiar_nota(datos.nota),
             detalles=detalles,
         )
         pedido.cliente = cliente 
@@ -379,6 +393,45 @@ async def crear_pedido(datos: PedidoCreate, current_user: dict = Depends(get_cur
         return _pedido_a_detalle_out(pedido_completo)
 
 
+@router.post("/eliminar")
+async def eliminar_pedidos(datos: EliminarPedidosRequest, current_user: dict = Depends(get_current_user)):
+    """Elimina uno o varios pedidos (con sus productos). Solo pendientes, confirmados,
+    cancelados o no entregados: lo entregado y lo que va en el camión no se borra.
+    Todo o nada: si alguno no se puede, no se elimina ninguno. Queda en la auditoría."""
+    ids = sorted(set(datos.ids))
+    async with SessionLocal() as session:
+        result = await session.execute(
+            select(Pedido).where(Pedido.id.in_(ids))
+            .options(selectinload(Pedido.detalles).selectinload(DetallePedido.producto))
+            .with_for_update(of=Pedido)
+        )
+        pedidos = result.scalars().all()
+        faltantes = sorted(set(ids) - {p.id for p in pedidos})
+        if faltantes:
+            raise HTTPException(status_code=404, detail=f"Pedido(s) no encontrado(s): {faltantes}")
+        bloqueados = sorted(p.id for p in pedidos if p.estado not in ESTADOS_ELIMINABLES)
+        if bloqueados:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"No se eliminan pedidos entregados ni en despacho: {', '.join(f'#{i}' for i in bloqueados)}. Quítalos de la selección.",
+            )
+        snapshots = {p.id: {**construir_snapshot(p), "lineas": _lineas_snapshot(p)} for p in pedidos}
+        # Los mensajes de WhatsApp quedan, sin el vínculo al pedido.
+        await session.execute(update(MensajeWhatsApp).where(MensajeWhatsApp.pedido_id.in_(ids)).values(pedido_id=None))
+        for pedido in pedidos:
+            await session.delete(pedido)
+            session.add(Auditoria(
+                usuario=current_user.get("email") or "desconocido",
+                entidad="pedido",
+                entidad_id=pedido.id,
+                accion="eliminar",
+                antes=snapshots[pedido.id],
+                despues=None,
+            ))
+        await session.commit()
+    return {"eliminados": len(ids)}
+
+
 @router.patch("/{id}", response_model=PedidoDetalleOut)
 async def actualizar_pedido(
     id: int, datos: PedidoUpdate, current_user: dict = Depends(get_current_user)
@@ -413,7 +466,7 @@ async def actualizar_pedido(
 
         # Limpiar la revisión de un pedido grande no edita el pedido: se
         # permite en cualquier estado.
-        solo_revision = set(cambios) <= CAMPOS_REVISION
+        solo_revision = set(cambios) <= CAMPOS_SIEMPRE
         if pedido.estado not in ESTADOS_EDITABLES and not solo_revision:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -479,6 +532,9 @@ async def actualizar_pedido(
                 pedido.motivo_revision = None
         if "motivo_revision" in cambios and (pedido.requiere_revision or cambios["motivo_revision"] is None):
             pedido.motivo_revision = cambios["motivo_revision"]
+
+        if "nota" in cambios:
+            pedido.nota = _limpiar_nota(cambios["nota"])
 
         pedido.actualizado_en = datetime.utcnow()
 

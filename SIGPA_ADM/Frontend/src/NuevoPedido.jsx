@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { api } from './api';
 import { DIAS_REPARTO } from './clientes';
+import NotaPedido from './NotaPedido';
 import { datosPedido, lineaVacia, pedidoForm, totalEstimado } from './pedidos';
 
 const dinero = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(n);
@@ -50,6 +51,7 @@ export default function NuevoPedido({ clientes, productos, onClose, onSaved }) {
     {elegido && <p className="muted">{elegido.direccion || 'El cliente no tiene dirección registrada.'}{dia ? ` · Reparto: ${dia}` : ''}</p>}
     <label>Dirección de despacho<input value={form.direccion_despacho} onChange={e => setForm(f => ({ ...f, direccion_despacho: e.target.value }))} placeholder={elegido?.direccion ? 'Vacía = la del cliente' : 'Calle y número'}/></label>
     {elegido && !elegido.direccion && !form.direccion_despacho.trim() && <p className="notice">Sin dirección, este pedido no se podrá ubicar en la ruta.</p>}
+    <NotaPedido value={form.nota} onChange={nota => setForm(f => ({ ...f, nota }))}/>
     <fieldset className="lineas">
       <legend>Productos</legend>
       {form.lineas.map((l, i) => <div className="linea" key={i}>
