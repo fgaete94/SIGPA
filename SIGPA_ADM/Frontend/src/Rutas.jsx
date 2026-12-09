@@ -3,6 +3,7 @@ import { asignacionesPorRepartidor, nombreRutas } from './asignacionRutas';
 import { DIAS_REPARTO } from './clientes';
 import { SIN_DIA, diaHoy } from './agrupacionDespacho';
 import { api } from './api';
+import { confirmar as pedirConfirmacion } from './confirmar';
 import { ETIQUETA_ESTADO } from './estados';
 import { fechaCorta as fecha } from './fechas';
 import { RUTA_MAX_PEDIDOS, alternarSeleccion, detallesErrorRuta, enlaceMapa, leerCoordenadas } from './planificacion';
@@ -39,6 +40,21 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
   // también se puede asignar en "Ruta en curso".
   const [repartidores, setRepartidores] = useState([]);
   const [eleccion, setEleccion] = useState({});
+  // Dejar pedidos fuera de la ruta sin borrarlos: pasan a "No entregados" y se reagendan desde Pedidos.
+  const [apartando, setApartando] = useState(false);
+  async function apartar(ids) {
+    if (!ids.length) return;
+    const texto = ids.length === 1 ? `el pedido #${ids[0]}` : `los ${ids.length} pedidos marcados`;
+    if (!(await pedirConfirmacion(`¿Dejar ${texto} para después? Sale de "Preparar ruta" y queda en Pedidos › No entregados, donde lo puedes reagendar cuando quieras.`, { titulo: 'Dejar para después', aceptar: 'Sí, dejar para después' }))) return;
+    setApartando(true); setError(null); setAviso('');
+    try {
+      await api('/pedidos/apartar', { method: 'POST', body: JSON.stringify({ ids }) });
+      setSelected(s => s.filter(id => !ids.includes(id)));
+      setAviso(ids.length === 1 ? `Pedido #${ids[0]} pasó a No entregados.` : `${ids.length} pedidos pasaron a No entregados.`);
+      onActualizar();
+    } catch (e) { setError(`No se pudo dejar para después: ${e.message}`); }
+    finally { setApartando(false); }
+  }
   useEffect(() => { api('/repartidores').then(setRepartidores).catch(() => setRepartidores([])); }, []);
   // Al actualizar la lista se descartan los pedidos seleccionados que ya no son planificables.
   useEffect(() => { setSelected(ids => ids.filter(id => pendientes.some(p => p.pedido_id === id))); }, [pendientes]);
@@ -111,6 +127,7 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
         </select>
         <button disabled={planning || !visibles.length} onClick={marcar}>Marcar los {visibles.length} visibles</button>
         <button disabled={planning || !visibles.some(p => selected.includes(p.pedido_id))} onClick={() => { setSelected(ids => desmarcarVisibles(ids, visibles)); setAviso(''); }}>Desmarcar visibles</button>
+        <button disabled={planning || apartando || !selected.length} title="Pasan a Pedidos › No entregados, para reagendarlos después" onClick={() => apartar(selected)}>{apartando ? 'Guardando…' : `Dejar marcados para después${selected.length ? ` (${selected.length})` : ''}`}</button>
       </div>
       {aviso && <p role="status" className="ok">{aviso}</p>}
       {conPesos && peso.excedido && <p className="notice">Lo marcado supera el máximo por planificación ({kilos(CAPACIDAD_KG * MAX_VIAJES)}, {MAX_VIAJES} rutas): desmarca pedidos y déjalos para otra planificación.</p>}
@@ -126,6 +143,7 @@ export default function Rutas({ pendientes, clientes = [], busy, onActualizar, o
             <small>{p.direccion_texto || 'Sin dirección'} · {p.comuna} · {nombreDia(p.dia)} · {fecha(p.creado_en)}{Number.isFinite(p.peso_kg) && ` · ${kilos(p.peso_kg)}`}</small>
             {p.motivo_revision_direccion && <small className="motivo">Motivo: {p.motivo_revision_direccion}</small>}
           </label>
+          <button className="boton-apartar" disabled={planning || apartando} title="Pasa a Pedidos › No entregados" onClick={() => apartar([p.pedido_id])}>Dejar para después</button>
           {p.motivo_revision_direccion && corrigiendo !== p.pedido_id && <button onClick={() => { setCorrigiendo(p.pedido_id); setAviso(''); }}>Corregir ubicación</button>}
         </div>
         {corrigiendo === p.pedido_id && <CorregirUbicacion pedido={p} onCancelar={() => setCorrigiendo(null)} onGuardado={() => { setCorrigiendo(null); setAviso(`Ubicación del pedido #${p.pedido_id} guardada. Ya puede entrar en la próxima ruta.`); onActualizar(); }}/>}

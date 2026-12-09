@@ -1135,3 +1135,4 @@ tr.fila-seleccionada td{background:#fdecea}
 .repartidor .mapa-ruta{margin:10px 0}
 .repartidor .mapa-lienzo{height:55vh;min-height:280px}
 @media (max-width:720px){.col-check{width:auto}}
+.boton-apartar{margin-left:auto;white-space:nowrap;font-size:13px}

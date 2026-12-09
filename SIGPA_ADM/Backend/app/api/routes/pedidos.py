@@ -393,6 +393,48 @@ async def crear_pedido(datos: PedidoCreate, current_user: dict = Depends(get_cur
         return _pedido_a_detalle_out(pedido_completo)
 
 
+@router.post("/apartar")
+async def apartar_pedidos(datos: EliminarPedidosRequest, current_user: dict = Depends(get_current_user)):
+    """Saca pedidos de "Preparar ruta" sin borrarlos (por ejemplo, mañana no se va a esa comuna):
+    pasan a "No entregados", desde donde se reagendan cuando convenga. Solo pendientes o
+    confirmados que no estén en una ruta. Todo o nada; queda en la auditoría."""
+    ids = sorted(set(datos.ids))
+    async with SessionLocal() as session:
+        result = await session.execute(select(Pedido).where(Pedido.id.in_(ids)).with_for_update())
+        pedidos = result.scalars().all()
+        faltantes = sorted(set(ids) - {p.id for p in pedidos})
+        if faltantes:
+            raise HTTPException(status_code=404, detail=f"Pedido(s) no encontrado(s): {faltantes}")
+        bloqueados = sorted(
+            p.id for p in pedidos
+            if p.estado not in (EstadoPedido.PENDIENTE, EstadoPedido.CONFIRMADO) or p.orden_entrega is not None
+        )
+        if bloqueados:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Solo se apartan pedidos pendientes que no están en una ruta: {', '.join(f'#{i}' for i in bloqueados)}.",
+            )
+        ahora = datetime.utcnow()
+        for pedido in pedidos:
+            antes = construir_snapshot(pedido)
+            pedido.estado = EstadoPedido.NO_ENTREGADO
+            pedido.viaje = None
+            pedido.repartidor_id = None
+            pedido.reagendado_para = None
+            pedido.actualizado_en = ahora
+            await session.flush()
+            session.add(Auditoria(
+                usuario=current_user.get("email") or "desconocido",
+                entidad="pedido",
+                entidad_id=pedido.id,
+                accion="apartar",
+                antes=antes,
+                despues=construir_snapshot(pedido),
+            ))
+        await session.commit()
+    return {"apartados": len(ids)}
+
+
 @router.post("/eliminar")
 async def eliminar_pedidos(datos: EliminarPedidosRequest, current_user: dict = Depends(get_current_user)):
     """Elimina uno o varios pedidos (con sus productos). Solo pendientes, confirmados,
