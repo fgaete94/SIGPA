@@ -30,7 +30,7 @@ from app.schemas.pedido import (
     RegistrarEntregaRequest,
 )
 from app.services.auditoria_service import construir_snapshot, registrar_auditoria
-from app.services.coordenadas_cliente import copiar_coordenadas_al_cliente, usa_direccion_del_cliente
+from app.services.coordenadas_cliente import completar_por_direccion, copiar_coordenadas_al_cliente, usa_direccion_del_cliente
 from app.services.empresas import precios_del_cliente
 from app.services.entrega import cerrar_entrega, hoy_chile
 
@@ -360,8 +360,11 @@ async def crear_pedido(datos: PedidoCreate, current_user: dict = Depends(get_cur
         if (pedido.latitud is None or pedido.longitud is None) and usa_direccion_del_cliente(pedido):
             pedido.latitud = cliente.latitud
             pedido.longitud = cliente.longitud
-            
+
         session.add(pedido)
+        if pedido.latitud is None or pedido.longitud is None:
+            await session.flush()
+            await completar_por_direccion(session, [pedido], current_user.get("email"))
         try:
             await session.commit()
         except IntegrityError:
