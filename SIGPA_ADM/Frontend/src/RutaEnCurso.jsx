@@ -43,6 +43,8 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
   const alternarEntrega = clave => setPorEntrega(s => { const n = new Set(s); if (n.has(clave)) n.delete(clave); else n.add(clave); return n; });
   const grupos = agruparPorViaje(paradas, viajes).map(g => (porEntrega.has(g.viaje ?? 'sin-viaje') ? { ...g, paradas: ordenarPorEntrega(g.paradas) } : g));
   const siguiente = siguienteParada(grupos);
+  // Pedidos que se pueden agregar a una vuelta en curso: pendientes, o confirmados que quedaron fuera de la ruta.
+  const candidatos = useMemo(() => pedidos.filter(p => p.estado === 'pendiente' || (p.estado === 'confirmado' && p.orden_entrega == null)).sort((a, b) => (a.cliente_nombre || '').localeCompare(b.cliente_nombre || '', 'es')), [pedidos]);
   // Mientras se ve esta pantalla, se recarga sola para mostrar lo que marca el repartidor, y de inmediato al volver a la pestaña.
   // Se pausa con la hoja abierta o el orden cambiado a mano, que una recarga perdería.
   useEffect(() => {
@@ -122,7 +124,7 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
     {errorOrden && <p role="alert" className="error no-print">{errorOrden}</p>}
     {verMapa && paradas.length > 0 && <MapaRuta grupos={grupos} foco={foco} avance/>}
     {paradas.length > 0 && !porEntregar.length && <p role="status" className="ok">Ruta terminada: el repartidor marcó todas las paradas.</p>}
-    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)} onActualizar={onActualizar}
+    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)} onActualizar={onActualizar} candidatos={candidatos}
       orden={numeros.length > 1 && v.viaje != null ? { primera: numeros[0] === v.viaje, ultima: numeros.at(-1) === v.viaje, moviendo, onSubir: () => moverVuelta(v.viaje, -1), onBajar: () => moverVuelta(v.viaje, 1) } : null}/>)}
     {!paradas.length && <p>No hay una ruta en curso. Selecciona pedidos en "Preparar ruta" y planifícala.</p>}
     {hoja && <HojaDeRuta paradas={hoja.paradas} viajes={hoja.viajes} ruta={hoja.ruta} clientes={clientes} productos={productos} onClose={() => setHoja(null)}/>}
@@ -234,7 +236,7 @@ function AsignarRepartidor({ grupos, onAsignada }) {
 }
 
 // Un viaje de la ruta en curso: encabezado y paradas, que se pueden reordenar arrastrando dentro del viaje.
-function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega, orden = null, onActualizar }) {
+function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega, orden = null, onActualizar, candidatos = [] }) {
   const { paradas } = viaje;
   const { propsFila, propsManilla } = useArrastre(paradas.length, onMover);
   const porDespachar = despachables(paradas).length;
@@ -255,6 +257,7 @@ function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, 
       {despachados > 0 && <button className="no-print" disabled={despachando !== null} aria-label={`Deshacer confirmación${delViaje}: ${despachados} ${despachados === 1 ? 'pedido' : 'pedidos'}`} onClick={() => onCambiarRuta('confirmado')}>{despachando === `${clave}:confirmado` ? 'Marcando…' : 'Deshacer confirmación'}</button>}
       {porDespachar > 0 && <button className="primary no-print" disabled={despachando !== null} aria-label={`Salió a reparto${delViaje}: ${porDespachar} ${porDespachar === 1 ? 'pedido' : 'pedidos'}`} onClick={() => onCambiarRuta('en_despacho')}>{despachando === `${clave}:en_despacho` ? 'Marcando…' : `Salió a reparto (${porDespachar})`}</button>}
     </div>}
+    {viaje.viaje != null && <AgregarParada viaje={viaje.viaje} paradas={paradas} candidatos={candidatos} onListo={onActualizar}/>}
     {paradas.map((p, i) => {
       const enlace = enlaceComoLlegar(p);
       const fila = propsFila(i);
@@ -277,4 +280,40 @@ function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, 
       </div>;
     })}
   </>;
+}
+
+// Agregar un pedido pendiente a esta vuelta, en la posición que se elija (POST /rutas/insertar-parada).
+// Se guarda al tiro: el repartidor lo ve al actualizar su ruta.
+function AgregarParada({ viaje, paradas, candidatos, onListo }) {
+  const [abierto, setAbierto] = useState(false);
+  const [busqueda, setBusqueda] = useState('');
+  const [pedidoId, setPedidoId] = useState('');
+  const [posicion, setPosicion] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState('');
+  const q = busqueda.trim().toLowerCase();
+  const opciones = candidatos.filter(p => !q || `${p.cliente_nombre || ''} ${p.direccion_despacho || ''} ${p.id}`.toLowerCase().includes(q)).slice(0, 50);
+  const final = paradas.length + 1;
+  function cerrar() { setAbierto(false); setBusqueda(''); setPedidoId(''); setPosicion(''); setError(''); }
+  async function guardar() {
+    if (!pedidoId) return setError('Elige el pedido.');
+    setGuardando(true); setError('');
+    try { await api('/rutas/insertar-parada', { method: 'POST', body: JSON.stringify({ pedido_id: Number(pedidoId), viaje, posicion: Number(posicion || final) }) }); cerrar(); onListo(); }
+    catch (e) { setError(e.message); }
+    finally { setGuardando(false); }
+  }
+  if (!abierto) return <p className="no-print agregar-parada"><button onClick={() => setAbierto(true)} disabled={!candidatos.length} title={candidatos.length ? undefined : 'No hay pedidos pendientes'}>+ Agregar pedido a la ruta {viaje}</button></p>;
+  return <div className="no-print agregar-parada abierto" role="group" aria-label={`Agregar pedido a la ruta ${viaje}`}>
+    <label>Buscar<input type="search" autoFocus value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Cliente, dirección o N° de pedido"/></label>
+    <label>Pedido<select value={pedidoId} onChange={e => setPedidoId(e.target.value)}>
+      <option value="">{opciones.length ? `Elige (${opciones.length})` : 'Ningún pedido pendiente coincide'}</option>
+      {opciones.map(p => <option key={p.id} value={p.id}>#{p.id} · {p.cliente_nombre || `Cliente ${p.cliente_id}`}{p.comuna_nombre ? ` · ${p.comuna_nombre}` : ''}</option>)}
+    </select></label>
+    <label>Posición<select value={posicion} onChange={e => setPosicion(e.target.value)}>
+      <option value="">Al final (parada {final})</option>
+      {paradas.map((p, i) => <option key={p.id} value={i + 1}>Parada {i + 1}, antes de {p.cliente_nombre || `#${p.id}`}</option>)}
+    </select></label>
+    <p className="acciones"><button className="primary" disabled={guardando} onClick={guardar}>{guardando ? 'Agregando…' : 'Agregar'}</button><button disabled={guardando} onClick={cerrar}>Cancelar</button></p>
+    {error && <p role="alert" className="error">{error}</p>}
+  </div>;
 }
