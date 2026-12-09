@@ -1140,3 +1140,7 @@ tr.fila-seleccionada td{background:#fdecea}
 .agregar-parada{margin:6px 0 10px}
 .agregar-parada.abierto{display:grid;gap:8px;padding:12px;border:1px dashed var(--borde,#ccd);border-radius:10px;background:#f7f9ff}
 .agregar-parada .acciones{display:flex;gap:8px;margin:0}
+/* Ruta en curso: seleccionar paradas para eliminarlas y marcar clientes repetidos. */
+.stop .casilla-parada{width:19px;height:19px;flex:none}
+.stop.fila-seleccionada{background:#fdecea}
+.badge.repetido{background:#fdecea;color:#8a1f12;border:1px solid #f3b8b1}

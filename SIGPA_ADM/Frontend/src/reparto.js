@@ -34,6 +34,27 @@ export function rutaEnCurso(pedidos, clientes = [], hoy = hoyChile()) {
   return { paradas, repetidos, sinUbicacion };
 }
 
+// Lo que se puede eliminar desde la ruta en curso: lo entregado y lo que va en el camión no (igual que el backend).
+export const eliminableEnRuta = p => p.estado === 'confirmado' || p.estado === 'no_entregado';
+
+// Clientes que aparecen más de una vez entre lo que falta entregar: suele ser un pedido reagendado
+// más otro creado de nuevo para lo mismo. Devuelve [{ cliente_id, nombre, ids }] con los ids de menor a mayor.
+export function clientesRepetidos(paradas) {
+  const porCliente = new Map();
+  for (const p of paradas) {
+    if (resuelta(p) || p.cliente_id == null) continue;
+    const g = porCliente.get(p.cliente_id) ?? { cliente_id: p.cliente_id, nombre: p.cliente_nombre || `Cliente ${p.cliente_id}`, ids: [] };
+    g.ids.push(p.id); porCliente.set(p.cliente_id, g);
+  }
+  return [...porCliente.values()].filter(g => g.ids.length > 1).map(g => ({ ...g, ids: g.ids.sort((a, b) => a - b) }));
+}
+
+// Otros pedidos abiertos del mismo cliente (pendientes, confirmados o en despacho): antes de reagendar
+// un no entregado conviene saberlo, porque reagendarlo lo deja dos veces en la ruta.
+export function otrosAbiertosDelCliente(pedido, pedidos) {
+  return pedidos.filter(x => x.id !== pedido.id && x.cliente_id === pedido.cliente_id && ['pendiente', 'confirmado', 'en_despacho'].includes(x.estado));
+}
+
 // Avance de la ruta: cuántas paradas van en cada estado y los montos entregado y por entregar.
 export function resumenEntregas(paradas) {
   const suma = lista => lista.reduce((t, p) => t + (Number(p.total) || 0), 0);

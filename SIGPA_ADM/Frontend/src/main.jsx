@@ -9,6 +9,7 @@ import Despacho from './Despacho';
 import EditarPedido from './EditarPedido';
 import FichaDelCliente from './FichaDelCliente';
 import { ACCION_DESPACHO, ESTADOS, ETIQUETA_ESTADO, textoAccion, textoCambio } from './estados';
+import { otrosAbiertosDelCliente } from './reparto';
 import { puedeEntregarse } from './entregas';
 import { fechaCorta, fechaHora, horaCorta, hoyChile } from './fechas';
 import { VISTA_INICIAL, VISTAS_PEDIDOS, cuentaVistas, filtrarPedidos, nombreDia, opcionesFiltros, siguienteDiaReparto, totalDe } from './filtrosPedidos';
@@ -146,8 +147,11 @@ function Dashboard({ session, onLogout, onInactividad }) {
     catch (e) { setError(`Pedido #${p.id}: ${e.message}`); }
     finally { setCambiando(null); }
   }
-  function reagendar(p) {
+  async function reagendar(p) {
     const para = siguienteDiaReparto(hoyChile());
+    // Si el cliente ya tiene otro pedido abierto, reagendar este lo deja dos veces en la ruta.
+    const otros = otrosAbiertosDelCliente(p, data?.pedidos || []);
+    if (otros.length && !(await confirmar(`${p.cliente_nombre || 'Este cliente'} ya tiene ${otros.length === 1 ? 'otro pedido abierto' : 'otros pedidos abiertos'}: ${otros.map(o => `#${o.id} (${ETIQUETA_ESTADO[o.estado].toLowerCase()})`).join(', ')}. Si es lo mismo, cancela este en vez de reagendarlo. ¿Reagendar igual el #${p.id}?`, { titulo: 'Posible pedido duplicado', aceptar: 'Sí, reagendar igual' }))) return;
     resolverNoEntregado(p, `/pedidos/${p.id}/reagendar`, { para }, `Pedido #${p.id} reagendado para el ${fechaCorta(`${para}T12:00:00Z`)}: volvió a Pendientes.`);
   }
   async function cancelarPedido(p) {

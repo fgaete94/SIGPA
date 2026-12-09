@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { enlaceComoLlegar, estadoRuta, guardarEnCamino, ordenarPorEntrega, paradaMarcada, reemplazarParada, leerEnCamino, paradaEnCamino, resumenEntregas, rutaEnCurso, textoResultado } from './reparto.js';
+import { clientesRepetidos, eliminableEnRuta, otrosAbiertosDelCliente, enlaceComoLlegar, estadoRuta, guardarEnCamino, ordenarPorEntrega, paradaMarcada, reemplazarParada, leerEnCamino, paradaEnCamino, resumenEntregas, rutaEnCurso, textoResultado } from './reparto.js';
 
 const pedido = (id, estado, orden_entrega, extra = {}) => ({ id, cliente_id: id, cliente_nombre: `Cliente ${id}`, estado, orden_entrega, direccion_despacho: null, latitud: null, longitud: null, motivo_revision_direccion: null, ...extra });
 
@@ -118,4 +118,17 @@ test('ordenarPorEntrega: por viaje, primero lo resuelto por hora y luego lo pend
     { id: 5, viaje: 2, estado: 'entregado', resultado_en: '2026-11-26T16:00:00' },
   ];
   assert.deepEqual(ordenarPorEntrega(paradas).map(p => p.id), [3, 1, 2, 5, 4]);
+});
+
+test('clientesRepetidos: el mismo cliente dos veces entre lo que falta entregar', () => {
+  const p = (id, cliente_id, estado = 'confirmado') => ({ id, cliente_id, cliente_nombre: `C${cliente_id}`, estado, orden_entrega: 1 });
+  // #1872 creado de nuevo y #1824 reagendado, del mismo cliente; lo ya entregado no cuenta.
+  assert.deepEqual(clientesRepetidos([p(1872, 3447), p(1824, 3447), p(1, 9), p(2, 8), p(3, 8, 'entregado')]), [{ cliente_id: 3447, nombre: 'C3447', ids: [1824, 1872] }]);
+  assert.deepEqual(clientesRepetidos([p(1, 1), p(2, 2)]), []);
+});
+
+test('eliminableEnRuta y otrosAbiertosDelCliente', () => {
+  assert.deepEqual(['confirmado', 'no_entregado', 'en_despacho', 'entregado'].map(estado => eliminableEnRuta({ estado })), [true, true, false, false]);
+  const pedidos = [{ id: 1, cliente_id: 5, estado: 'no_entregado' }, { id: 2, cliente_id: 5, estado: 'pendiente' }, { id: 3, cliente_id: 5, estado: 'entregado' }, { id: 4, cliente_id: 6, estado: 'confirmado' }];
+  assert.deepEqual(otrosAbiertosDelCliente(pedidos[0], pedidos).map(p => p.id), [2]);
 });
