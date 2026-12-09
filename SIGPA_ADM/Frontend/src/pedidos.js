@@ -1,7 +1,17 @@
 // Pedido ingresado a mano (por teléfono o en persona) para POST /pedidos.
 // El backend calcula el total con el precio actual de cada producto y lo deja "pendiente".
 export const lineaVacia = () => ({ producto_id: '', cantidad: '1' });
-export const pedidoForm = () => ({ cliente_id: '', direccion_despacho: '', lineas: [lineaVacia()] });
+export const pedidoForm = () => ({ cliente_id: '', direccion_despacho: '', nota: '', lineas: [lineaVacia()] });
+
+// Nota del pedido: lo que pide el cliente (manilla, de poli, horario). Atajos para no escribirlo cada vez.
+export const NOTA_MAX = 300;
+export const ATAJOS_NOTA = ['Bidón con manilla', 'Dejar de poli', 'AM', 'PM'];
+export const limpiarNota = texto => String(texto || '').replace(/\s+/g, ' ').trim();
+// Agrega un atajo a la nota (separado por " · "), sin repetirlo.
+export function agregarAtajo(nota, atajo) {
+  const partes = limpiarNota(nota).split(' · ').filter(Boolean);
+  return partes.includes(atajo) ? nota : [...partes, atajo].join(' · ');
+}
 
 const cantidadValida = texto => /^\d+$/.test(String(texto).trim()) && Number(texto) > 0 && Number(texto) <= 999;
 
@@ -33,6 +43,7 @@ export function datosPedido(form, productos) {
     // Vacía = la dirección del cliente (el backend la usa al planificar la ruta).
     direccion_despacho: form.direccion_despacho.trim() || null,
     lineas,
+    ...(limpiarNota(form.nota) ? { nota: limpiarNota(form.nota).slice(0, NOTA_MAX) } : {}),
   } };
 }
 
@@ -43,6 +54,7 @@ export const puedeEditarse = estado => ESTADOS_EDITABLES.includes(estado);
 // pedido: GET /pedidos/{id} (con sus líneas).
 export const formEdicion = pedido => ({
   direccion_despacho: pedido.direccion_despacho || '',
+  nota: pedido.nota || '',
   lineas: pedido.lineas.map(l => ({ producto_id: String(l.producto_id), cantidad: String(l.cantidad_solicitada) })),
 });
 
@@ -68,6 +80,8 @@ export function datosEdicion(form, pedido, productos) {
   const direccion = form.direccion_despacho.trim() || null;
   const direccionCambia = !mismaDireccion(direccion, pedido.direccion_despacho);
   if (direccionCambia) datos.direccion_despacho = direccion;
+  const nota = limpiarNota(form.nota ?? pedido.nota).slice(0, NOTA_MAX);
+  if (nota !== limpiarNota(pedido.nota)) datos.nota = nota || null;
   if (!Object.keys(datos).length) return { error: 'No hay cambios para guardar.' };
   return { datos, direccionCambia };
 }

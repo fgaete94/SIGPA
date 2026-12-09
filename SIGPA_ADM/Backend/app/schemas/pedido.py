@@ -20,6 +20,8 @@ class PedidoOut(BaseModel):
     cliente_telefono: str | None = None
     comuna_nombre: str | None = None
     dia_reparto: DiaSemana | None = None
+    # Formato del bidón de 20 L del cliente (pet, poli, torre), para contar la carga.
+    formato_bidon: str = "pet"
     estado: EstadoPedido
     direccion_despacho: str | None = None
     total: float
@@ -44,6 +46,8 @@ class PedidoOut(BaseModel):
     # Pedido grande del bot que la ejecutiva debe revisar, y por qué.
     requiere_revision: bool = False
     motivo_revision: str | None = None
+    # Indicación del cliente (manilla, horario...).
+    nota: str | None = None
     # Lo pedido, en corto, para la columna Detalle de Despachos (solo en el listado general).
     lineas_resumen: list[LineaResumenOut] = []
 
@@ -76,6 +80,7 @@ class PedidoUpdate(BaseModel):
     # false (el motivo se borra solo). Se permite en cualquier estado.
     requiere_revision: bool | None = None
     motivo_revision: str | None = None
+    nota: str | None = Field(default=None, max_length=300)
 
 
 class LineaPedidoCreate(BaseModel):
@@ -93,6 +98,12 @@ class PedidoCreate(BaseModel):
     longitud: float | None = None
     estado: EstadoPedido = EstadoPedido.PENDIENTE
     lineas: list[LineaPedidoCreate] = Field(min_length=1)
+    nota: str | None = Field(default=None, max_length=300)
+
+
+class EliminarPedidosRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[int] = Field(min_length=1, max_length=500)
 
 
 class LineaEntregaRequest(BaseModel):

@@ -175,7 +175,7 @@ export default function HojaDeRuta({ paradas, viajes = [], ruta = null, clientes
             <tr>
               <td rowSpan={2} className="hoja-numero"><b>{f.numero}</b></td>
               <td rowSpan={2} className="hoja-cliente"><strong>{f.cliente}</strong><small className="hoja-codigos">Pedido #{f.pedidoId} · Cliente {f.clienteId}</small>{f.telefono && <small>{f.telefono}</small>}</td>
-              <td rowSpan={2} className="hoja-direccion"><strong>{f.direccion || 'Sin dirección registrada'}</strong>{f.zona && <small>{f.zona}</small>}</td>
+              <td rowSpan={2} className="hoja-direccion"><strong>{f.direccion || 'Sin dirección registrada'}</strong>{f.zona && <small>{f.zona}</small>}{f.nota && <small className="nota-cliente">{f.nota}</small>}</td>
               <th scope="row" className="hoja-fila">Pide</th>
               {columnas.map(n => { const item = f.productos[n]; return <td key={n} className="hoja-cantidad">{item && <><b>{item.cantidad}</b>{item.precio != null && <small>{dinero(item.precio)} c/u</small>}</>}</td>; })}
               <td className="hoja-monto"><b>{dinero(f.total)}</b></td>

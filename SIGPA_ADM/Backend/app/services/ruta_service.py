@@ -1091,3 +1091,56 @@ async def reordenar_viajes(orden: list[int], repartidor_id: int | None, usuario:
                 )
     logger.info("[rutas] %s reordenó las vueltas %s -> %s", usuario, orden, actuales)
     return {"vueltas": [{"antes": viejo, "ahora": nuevo[viejo]} for viejo in orden]}
+
+
+_ESTADOS_EN_RUTA = (EstadoPedido.CONFIRMADO, EstadoPedido.EN_DESPACHO, EstadoPedido.ENTREGADO, EstadoPedido.NO_ENTREGADO)
+
+
+async def reordenar_paradas(viaje: int, pedido_ids: list[int], usuario: str | None) -> dict:
+    """Guarda el orden de las paradas de una vuelta de la ruta de hoy, como lo dejó la
+    administración arrastrando en "Ruta en curso". pedido_ids: las paradas de la vuelta
+    que muestra el panel (también las ya marcadas) en el orden nuevo. Reparte los mismos números de
+    parada que había, así que el repartidor ve el cambio al recargar su ruta."""
+    async with SessionLocal() as session:
+        async with session.begin():
+            result = await session.execute(
+                select(Pedido)
+                .where(
+                    Pedido.id.in_(pedido_ids),
+                    Pedido.viaje == viaje,
+                    Pedido.orden_entrega.is_not(None),
+                    Pedido.estado.in_(_ESTADOS_EN_RUTA),
+                )
+                .with_for_update()
+            )
+            pedidos = {p.id: p for p in result.scalars().all()}
+            if len(pedido_ids) != len(set(pedido_ids)) or set(pedido_ids) != set(pedidos):
+                raise _error(
+                    status.HTTP_409_CONFLICT,
+                    "La ruta cambió mientras la ordenabas. Actualiza los datos y vuelve a intentarlo.",
+                    actuales=sorted(pedidos),
+                )
+            numeros = sorted(p.orden_entrega for p in pedidos.values())
+            ahora = datetime.utcnow()
+            cambiados = 0
+            for numero, pid in zip(numeros, pedido_ids):
+                pedido = pedidos[pid]
+                if pedido.orden_entrega == numero:
+                    continue
+                antes = construir_snapshot(pedido)
+                pedido.orden_entrega = numero
+                pedido.actualizado_en = ahora
+                await session.flush()
+                session.add(
+                    Auditoria(
+                        usuario=usuario or "desconocido",
+                        entidad="pedido",
+                        entidad_id=pedido.id,
+                        accion="reordenar_paradas",
+                        antes=antes,
+                        despues=construir_snapshot(pedido),
+                    )
+                )
+                cambiados += 1
+    logger.info("[rutas] %s reordenó las paradas de la vuelta %s (%s cambios)", usuario, viaje, cambiados)
+    return {"viaje": viaje, "cambiados": cambiados}

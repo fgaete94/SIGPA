@@ -71,6 +71,7 @@ export function filasHoja(paradas, detalles = {}, clientes = [], sectores = []) 
       sector: sectorVisible,
       // Bajo la dirección: la comuna si la dirección no la trae, y el sector.
       zona: [comuna && !p.direccion?.includes(comuna) ? comuna : null, sectorVisible].filter(Boolean).join(' · ') || null,
+      nota: p.nota || null,
       productos: cantidadesPedido(detalle?.lineas),
       total: detalle?.total ?? p.total,
     };

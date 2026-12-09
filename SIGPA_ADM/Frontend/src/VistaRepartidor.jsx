@@ -4,6 +4,7 @@ import { api } from './api';
 import { confirmar } from './confirmar';
 import { logout } from './auth';
 import { siguienteParada } from './capasMapa';
+import MapaRuta from './MapaRuta';
 import { MEDIOS_COMBUSTIBLE, etiquetaCombustible, leerMonto, resumenCombustible, textoCarga } from './combustible';
 import { agregarCatalogo, ajustarEntregada, datosEntrega, formEntrega, resumenEntrega } from './entregas';
 import { resuelta } from './estados';
@@ -27,6 +28,8 @@ export default function VistaRepartidor({ session, onLogout }) {
   const [verCombustible, setVerCombustible] = useState(false);
   const [verCierre, setVerCierre] = useState(false);
   const [verVenta, setVerVenta] = useState(false);
+  // El mapa se abre y se cierra con el mismo botón; cerrado no estorba (ni descarga Leaflet).
+  const [verMapa, setVerMapa] = useState(false);
   // Parada a la que fue con "Cómo llegar" y cuántas veces volvió al panel (para llevarlo de nuevo a ella).
   const [enCamino, setEnCamino] = useState(leerEnCamino);
   const [vueltas, setVueltas] = useState(0);
@@ -186,9 +189,9 @@ export default function VistaRepartidor({ session, onLogout }) {
             </div>
           </div>
           <div className="barra-avance"><span style={{ width: `${(listas / paradas.length) * 100}%` }}/></div>
-          {/* Sin mapa: en el celular basta "Cómo llegar" de cada parada, que abre la navegación. */}
-          <div className="mapa-filtros">{botonCombustible}<button type="button" className="boton-combustible" onClick={() => setVerCierre(true)}>Gastos y cierre</button><button type="button" className="boton-combustible" onClick={() => setVerVenta(true)}>Venta en la calle</button></div>
+          <div className="mapa-filtros"><button type="button" className={`boton-combustible boton-mapa${verMapa ? ' con-carga' : ''}`} aria-expanded={verMapa} onClick={() => setVerMapa(v => !v)}>{verMapa ? 'Ocultar mapa' : 'Ver mapa'}</button>{botonCombustible}<button type="button" className="boton-combustible" onClick={() => setVerCierre(true)}>Gastos y cierre</button><button type="button" className="boton-combustible" onClick={() => setVerVenta(true)}>Venta en la calle</button></div>
         </div>
+        {verMapa && <MapaRuta grupos={grupos} avance numerado/>}
         {listas === paradas.length && <div role="status" className="ok">¡Ruta terminada! Marcaste todas las paradas. <button type="button" className="enlace" onClick={() => setVerCierre(true)}>Dejar comentario final y gastos</button></div>}
         {grupos.map(g => {
           const varias = grupos.length > 1 && g.viaje != null;
@@ -334,6 +337,7 @@ function TarjetaParada({ parada: p, productos, numero, siguiente, enCamino, onCo
         {enCamino ? <span className="badge en-camino">¿Llegaste? Marca cómo te fue</span> : siguiente && <span className="badge siguiente">Siguiente</span>}
         <h3>{nombre}</h3>
         <p>{p.direccion || 'Sin dirección registrada'}</p>
+        {p.nota && <p className="nota-cliente">📝 {p.nota}</p>}
         {!lista && paso === null && <p className="por-cobrar">Por cobrar: <b>{dinero(p.total)}</b></p>}
       </div>
     </div>

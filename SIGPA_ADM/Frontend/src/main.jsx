@@ -21,6 +21,7 @@ import { useOrden } from './Ordenable';
 import { posicionEn } from './ordenar';
 import Productos from './Productos';
 import RegistrarEntrega from './RegistrarEntrega';
+import { cargaPorProducto } from './registroEntrega';
 import Reportes from './Reportes';
 import ResumenDia from './ResumenDia';
 import RutaEnCurso from './RutaEnCurso';
@@ -88,6 +89,9 @@ function Dashboard({ session, onLogout, onInactividad }) {
   const [editandoPedido, setEditandoPedido] = useState(null);
   const [aviso, setAviso] = useState('');
   const [actualizadoEn, setActualizadoEn] = useState(null);
+  // Pedidos marcados con la casilla en la pestaña Pedidos, para eliminarlos de una vez.
+  const [seleccion, setSeleccion] = useState(() => new Set());
+  const [eliminando, setEliminando] = useState(false);
   useEffect(() => {
     const controller = new AbortController(); setBusy(true); setError('');
     // /rutas/actual solo aporta el peso y el destino de cada viaje: si falla, la ruta se muestra igual sin esos datos.
@@ -164,6 +168,22 @@ function Dashboard({ session, onLogout, onInactividad }) {
   const opciones = opcionesFiltros(data?.pedidos || [], filtrosPedidos);
   const cuentas = cuentaVistas(data?.pedidos || [], filtrosPedidos);
   const hayFiltros = Boolean(query || vistaPedidos !== VISTA_INICIAL || comuna || diaReparto);
+  // Lo marcado que ya no está a la vista (otro filtro, otra vista o ya eliminado) no cuenta.
+  const seleccionVisible = pedidos.filter(p => seleccion.has(p.id));
+  useEffect(() => { setSeleccion(new Set()); }, [vistaPedidos, query, comuna, diaReparto]);
+  async function eliminarSeleccion() {
+    const lista = seleccionVisible;
+    if (!lista.length) return;
+    const texto = lista.length === 1 ? `el pedido #${lista[0].id} de ${lista[0].cliente_nombre || 'el cliente'}` : `los ${lista.length} pedidos seleccionados`;
+    if (!(await confirmar(`¿Eliminar ${texto}? Se borra junto con sus productos y no se puede deshacer (queda registrado en la auditoría).`, { titulo: 'Eliminar pedidos', aceptar: 'Sí, eliminar', peligro: true }))) return;
+    setEliminando(true); setError(''); setAviso('');
+    try {
+      const r = await api('/pedidos/eliminar', { method: 'POST', body: JSON.stringify({ ids: lista.map(p => p.id) }) });
+      setAviso(r.eliminados === 1 ? `Pedido #${lista[0].id} eliminado.` : `${r.eliminados} pedidos eliminados.`);
+      setSeleccion(new Set()); setRevision(x => x + 1);
+    } catch (e) { setError(`No se pudo eliminar: ${e.message}`); }
+    finally { setEliminando(false); }
+  }
   function limpiarFiltros() { setQuery(''); setVistaPedidos(VISTA_INICIAL); setComuna(''); setDiaReparto(''); }
   const clientes = (data?.clientes || []).filter(c => `${name(c)} ${c.telefono || ''}`.toLowerCase().includes(query.toLowerCase()));
   // En el celular las pestañas van en una fila que se desliza: la elegida se trae a la vista.
@@ -179,8 +199,9 @@ function Dashboard({ session, onLogout, onInactividad }) {
     <label>Comuna<select value={comuna} onChange={e=>setComuna(e.target.value)}><option value="">Todas</option>{opciones.comunas.map(([c,n])=><option key={c} value={c}>{c} ({n})</option>)}</select></label>
     <label>Día de reparto<select value={diaReparto} onChange={e=>setDiaReparto(e.target.value)}><option value="">Todos</option>{opciones.dias.map(([d,n])=><option key={d} value={d}>{nombreDia(d)} ({n})</option>)}</select></label>
   </div>
-  <div className="resultado-filtros"><p className="resumen-filtros muted" aria-live="polite">{pedidos.length === 1 ? `1 pedido ${ETIQUETA_ESTADO[vistaPedidos].toLowerCase()}` : `${pedidos.length} pedidos ${ETIQUETA_ESTADO[vistaPedidos].toLowerCase()}s`} por <b className="total-filtro">{money(totalDe(pedidos))}</b>{hayFiltros && <> <button type="button" className="enlace" onClick={limpiarFiltros}>Limpiar filtros</button></>}</p><button className="primary" onClick={()=>{setCreandoPedido(true); setAviso('');}}>Nuevo pedido</button></div>
-  {pedidos.length ? <OrderTable paraPestanaPedidos rows={pedidos} view={view} cambiarEstado={cambiarEstado} cambiando={cambiando} entregar={entregar} reagendar={reagendar} cancelarPedido={cancelarPedido}/> : <p>No hay pedidos con estos filtros.</p>}</section>}
+  <div className="resultado-filtros"><p className="resumen-filtros muted" aria-live="polite">{pedidos.length === 1 ? `1 pedido ${ETIQUETA_ESTADO[vistaPedidos].toLowerCase()}` : `${pedidos.length} pedidos ${ETIQUETA_ESTADO[vistaPedidos].toLowerCase()}s`} por <b className="total-filtro">{money(totalDe(pedidos))}</b>{pedidos.length > 0 && cargaPorProducto(pedidos) && <span className="carga-pedidos"> · {cargaPorProducto(pedidos)}</span>}{hayFiltros && <> <button type="button" className="enlace" onClick={limpiarFiltros}>Limpiar filtros</button></>}</p><button className="primary" onClick={()=>{setCreandoPedido(true); setAviso('');}}>Nuevo pedido</button></div>
+  {seleccionVisible.length > 0 && <div className="barra-seleccion" role="status"><span><b>{seleccionVisible.length}</b> {seleccionVisible.length === 1 ? 'pedido seleccionado' : 'pedidos seleccionados'}</span><button className="peligro" disabled={eliminando} onClick={eliminarSeleccion}>{eliminando ? 'Eliminando…' : 'Eliminar'}</button><button disabled={eliminando} onClick={() => setSeleccion(new Set())}>Quitar selección</button></div>}
+  {pedidos.length ? <OrderTable paraPestanaPedidos seleccion={seleccion} onSeleccion={setSeleccion} rows={pedidos} view={view} cambiarEstado={cambiarEstado} cambiando={cambiando} entregar={entregar} reagendar={reagendar} cancelarPedido={cancelarPedido}/> : <p>No hay pedidos con estos filtros.</p>}</section>}
   {tab === 'Clientes' && <section className="clientes-vista"><div className="filters"><input aria-label="Buscar clientes" placeholder="Buscar nombre o teléfono…" value={query} onChange={e=>setQuery(e.target.value)}/><span className="cuenta-clientes" aria-live="polite"><b>{clientes.length}</b> {clientes.length === 1 ? 'cliente' : 'clientes'}</span><button className="primary" onClick={()=>{setEditing('nuevo'); setAviso('');}}>Nuevo cliente</button></div><TablaClientes clientes={clientes} onEditar={c => { setEditing(c); setAviso(''); }} onVerFicha={id => { setAviso(''); setFicha(id); }}/></section>}
   {tab === 'Por cobrar' && <PorCobrar/>}
   {tab === 'Productos' && <Productos productos={data.productos} onCambio={() => setRevision(r => r + 1)}/>}
@@ -252,6 +273,7 @@ function DetallePedido({ detail, onClose, onEntregar, onEditar, onRevisado }) {
     <button autoFocus onClick={onClose}>Cerrar detalle</button><h2>Pedido #{detail.id}</h2>
     <p>{detail.cliente_nombre} · <span className={`badge ${detail.estado}`}>{ETIQUETA_ESTADO[detail.estado]}</span></p>
     <p>{detail.direccion_despacho || 'Sin dirección de despacho informada'}</p>
+    {detail.nota && <p className="nota-cliente"><strong>Comentario:</strong> {detail.nota}</p>}
     {detail.requiere_revision && <div className="aviso-revision" role="status">
       <p><strong>Requiere revisión</strong>{detail.motivo_revision && <> · {detail.motivo_revision}</>}</p>
       <p className="muted">Pedido grande: contacta al cliente para coordinar la entrega. Cuando esté coordinado, márcalo como revisado.</p>
@@ -280,12 +302,16 @@ const COLUMNAS_PEDIDO = {
 };
 
 // paraPestanaPedidos: agrega la fecha en que se hizo el pedido y omite el estado, que ya lo dice la vista elegida.
-function OrderTable({ rows, view, cambiarEstado, cambiando, entregar, paraPestanaPedidos = false, reagendar, cancelarPedido }) {
+function OrderTable({ rows, view, cambiarEstado, cambiando, entregar, paraPestanaPedidos = false, reagendar, cancelarPedido, seleccion = null, onSeleccion }) {
   const { filas, encabezado } = useOrden(rows, COLUMNAS_PEDIDO);
+  const todos = seleccion && filas.length > 0 && filas.every(p => seleccion.has(p.id));
+  const alternar = id => onSeleccion(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const alternarTodos = () => onSeleccion(todos ? new Set() : new Set(filas.map(p => p.id)));
   return <div className="table">
     <table className="tabla-movil">
       <thead>
         <tr>
+          {seleccion && <th className="col-check"><input type="checkbox" aria-label="Seleccionar todos los pedidos de la lista" checked={todos} onChange={alternarTodos}/></th>}
           {encabezado('pedido', 'Pedido')}
           {paraPestanaPedidos && encabezado('fecha', 'Fecha')}
           {encabezado('cliente', 'Cliente')}
@@ -300,10 +326,11 @@ function OrderTable({ rows, view, cambiarEstado, cambiando, entregar, paraPestan
         {filas.map(p => {
           const accion = ACCION_DESPACHO[p.estado];
           const decidir = paraPestanaPedidos && p.estado === 'no_entregado';
-          return <tr key={p.id}>
+          return <tr key={p.id} className={seleccion?.has(p.id) ? 'fila-seleccionada' : undefined}>
+            {seleccion && <td className="col-check"><input type="checkbox" aria-label={`Seleccionar pedido ${p.id}`} checked={seleccion.has(p.id)} onChange={() => alternar(p.id)}/></td>}
             <td data-label="Pedido" className="col-pedido">#{p.id}</td>
             {paraPestanaPedidos && <td data-label="Fecha">{fechaCorta(p.creado_en)}{p.reagendado_para && <small className="reagendado">Reagendado para el {fechaCorta(`${p.reagendado_para}T12:00:00Z`)}</small>}</td>}
-            <td data-label="Cliente" className="col-cliente">{p.cliente_nombre || `Cliente ${p.cliente_id}`}{p.requiere_revision && <span className="marca-revision" title={p.motivo_revision || undefined}>Requiere revisión{p.motivo_revision && <small>{p.motivo_revision}</small>}</span>}</td>
+            <td data-label="Cliente" className="col-cliente">{p.cliente_nombre || `Cliente ${p.cliente_id}`}{p.nota && <small className="nota-cliente">{p.nota}</small>}{p.requiere_revision && <span className="marca-revision" title={p.motivo_revision || undefined}>Requiere revisión{p.motivo_revision && <small>{p.motivo_revision}</small>}</span>}</td>
             <td data-label="Comuna" className="col-comuna">{p.comuna_nombre || '—'}</td>
             {!paraPestanaPedidos && <td data-label="Estado"><span className={`badge ${p.estado}`}>{ETIQUETA_ESTADO[p.estado] || p.estado}</span></td>}
             <td data-label="Total" className="col-total">{money(p.total)}</td>

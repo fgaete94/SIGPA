@@ -12,7 +12,7 @@ test('solo se editan pedidos pendientes, confirmados o en despacho', () => {
 
 test('el formulario parte con lo que tiene el pedido y sin cambios no se guarda', () => {
   const form = formEdicion(pedido);
-  assert.deepEqual(form, { direccion_despacho: '', lineas: [{ producto_id: '4', cantidad: '2' }] });
+  assert.deepEqual(form, { direccion_despacho: '', nota: '', lineas: [{ producto_id: '4', cantidad: '2' }] });
   assert.equal(datosEdicion(form, pedido, productos).error, 'No hay cambios para guardar.');
 });
 

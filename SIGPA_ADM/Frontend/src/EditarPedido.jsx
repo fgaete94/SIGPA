@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api } from './api';
 import { ETIQUETA_ESTADO } from './estados';
+import NotaPedido from './NotaPedido';
 import { datosEdicion, formEdicion, lineaVacia, totalEdicion } from './pedidos';
 
 const dinero = n => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -34,6 +35,7 @@ export default function EditarPedido({ pedido, cliente, productos, onClose, onSa
       {direccionNueva ? 'Con la nueva dirección habrá que volver a ubicar el pedido en el mapa.' : 'Volverá a la dirección registrada del cliente y usará su ubicación.'}
       {pedido.estado === 'confirmado' && pedido.orden_entrega != null && ' Además sale de la ruta guardada y vuelve a "Preparar ruta" para planificarlo de nuevo.'}
     </p>}
+    <NotaPedido value={form.nota} onChange={nota => setForm(f => ({ ...f, nota }))}/>
     <fieldset className="lineas">
       <legend>Productos</legend>
       {form.lineas.map((l, i) => <div className="linea" key={i}>
