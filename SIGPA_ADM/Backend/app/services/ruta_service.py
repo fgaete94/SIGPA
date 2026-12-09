@@ -94,7 +94,7 @@ from app.models.enums import EstadoPedido
 from app.models.pedido import Pedido
 from app.models.producto import Producto
 from app.services.auditoria_service import construir_snapshot
-from app.services.coordenadas_cliente import copiar_coordenadas_al_cliente
+from app.services.coordenadas_cliente import completar_por_direccion, copiar_coordenadas_al_cliente
 from app.services.division_zonas import dividir_en_zonas, repartir_vueltas
 from app.services.entrega import dia_chile, hoy_chile
 
@@ -658,6 +658,11 @@ async def planificar_ruta(pedido_ids: list[int], usuario: str | None, vista_prev
 
 
 async def _planificar(pedido_ids: list[int], usuario: str | None, vista_previa: bool = False) -> dict:
+    # 0. Los que no tienen ubicación toman la de otro cliente con la misma dirección (no se geocodifican).
+    async with SessionLocal() as session:
+        sin_ubicacion = [p for p in (await _cargar_pedidos(session, pedido_ids)).values() if not _tiene_coordenadas(p)]
+        if sin_ubicacion and await completar_por_direccion(session, sin_ubicacion, usuario):
+            await session.commit()
     # 1. Paradas armadas solo desde la BD (del panel solo se usan los IDs).
     async with SessionLocal() as session:
         pedidos = await _cargar_pedidos(session, pedido_ids)
