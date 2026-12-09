@@ -161,32 +161,25 @@ def _redondear_kg(total) -> int:
 
 async def calcular_pesos(session, pedido_ids: list[int]) -> tuple[dict[int, int], dict[int, list[str]]]:
     """Peso de cada pedido en una sola consulta: SUM(cantidad_solicitada *
-    producto.peso_kg) por pedido. Devuelve (pesos, productos_sin_peso):
-    pesos solo trae los pedidos con peso calculable; un pedido sin ítems, o con
-    algún producto con peso_kg NULL o negativo, no está en pesos (y, si tiene
-    productos sin peso, productos_sin_peso trae sus nombres). peso_kg = 0 es
-    válido (aporta 0 kg); el mínimo de 1 kg se aplica al total del pedido."""
+    producto.peso_kg) por pedido. Un producto sin peso registrado (NULL o
+    negativo) cuenta como 0 kg, igual que los dispensadores: no bloquea la
+    ruta. Devuelve (pesos, productos_sin_peso); un pedido sin ítems no está en
+    pesos. productos_sin_peso queda vacío (se mantiene por compatibilidad). El
+    mínimo de 1 kg se aplica al total del pedido."""
     if not pedido_ids:
         return {}, {}
-    producto_sin_peso = or_(Producto.peso_kg.is_(None), Producto.peso_kg < 0)
+    peso = func.greatest(func.coalesce(Producto.peso_kg, 0), 0)
     result = await session.execute(
         select(
             DetallePedido.pedido_id,
-            func.sum(DetallePedido.cantidad_solicitada * Producto.peso_kg),
-            func.array_agg(Producto.nombre.distinct()).filter(producto_sin_peso),
+            func.sum(DetallePedido.cantidad_solicitada * peso),
         )
         .join(Producto, Producto.id == DetallePedido.producto_id)
         .where(DetallePedido.pedido_id.in_(pedido_ids))
         .group_by(DetallePedido.pedido_id)
     )
-    pesos: dict[int, int] = {}
-    sin_peso: dict[int, list[str]] = {}
-    for pedido_id, total, nombres in result:
-        if nombres:
-            sin_peso[pedido_id] = sorted(nombres)
-        else:
-            pesos[pedido_id] = _redondear_kg(total)
-    return pesos, sin_peso
+    pesos: dict[int, int] = {pedido_id: _redondear_kg(total) for pedido_id, total in result}
+    return pesos, {}
 
 
 def _verificar_pesos(pedido_ids: list[int], pesos: dict[int, int], sin_peso: dict[int, list[str]]) -> None:
