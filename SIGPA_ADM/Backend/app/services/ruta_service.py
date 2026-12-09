@@ -1149,3 +1149,56 @@ async def reordenar_paradas(viaje: int, pedido_ids: list[int], usuario: str | No
                 cambiados += 1
     logger.info("[rutas] %s reordenó las paradas de la vuelta %s (%s cambios)", usuario, viaje, cambiados)
     return {"viaje": viaje, "cambiados": cambiados}
+
+
+async def insertar_parada(pedido_id: int, viaje: int, posicion: int, usuario: str | None) -> dict:
+    """Agrega un pedido pendiente (o confirmado sin ruta) a una vuelta de la ruta en curso, en la
+    posición elegida (1 = primera). Toma el estado y el repartidor de la vuelta y renumera sus
+    paradas 1..n, así el repartidor lo ve al recargar."""
+    ahora = datetime.utcnow()
+    async with SessionLocal() as session:
+        async with session.begin():
+            result = await session.execute(
+                select(Pedido).where(*_filtro_ruta_de_hoy(), Pedido.viaje == viaje).with_for_update()
+            )
+            vuelta = sorted(result.scalars().all(), key=lambda p: (p.orden_entrega, p.id))
+            if not vuelta:
+                raise _error(status.HTTP_404_NOT_FOUND, f"La ruta {viaje} no está en curso. Actualiza los datos.")
+            pedido = (
+                await session.execute(
+                    select(Pedido).where(Pedido.id == pedido_id).options(selectinload(Pedido.cliente)).with_for_update(of=Pedido)
+                )
+            ).scalar_one_or_none()
+            if pedido is None:
+                raise _error(status.HTTP_404_NOT_FOUND, "Pedido no encontrado")
+            if pedido.estado not in ESTADOS_PLANIFICABLES or pedido.orden_entrega is not None:
+                raise _error(status.HTTP_409_CONFLICT, "Solo se agregan pedidos pendientes que no estén en una ruta.")
+            por_entregar = [p for p in vuelta if p.estado in (EstadoPedido.CONFIRMADO, EstadoPedido.EN_DESPACHO)]
+            referencia = por_entregar[0] if por_entregar else vuelta[-1]
+            antes = construir_snapshot(pedido)
+            pedido.estado = EstadoPedido.EN_DESPACHO if any(p.estado == EstadoPedido.EN_DESPACHO for p in vuelta) else EstadoPedido.CONFIRMADO
+            pedido.viaje = viaje
+            pedido.repartidor_id = referencia.repartidor_id
+            pedido.reagendado_para = None
+            pedido.actualizado_en = ahora
+            lugar = max(0, min(posicion - 1, len(vuelta)))
+            nueva = vuelta[:lugar] + [pedido] + vuelta[lugar:]
+            for numero, p in enumerate(nueva, start=1):
+                if p.orden_entrega == numero and p is not pedido:
+                    continue
+                previo = antes if p is pedido else construir_snapshot(p)
+                p.orden_entrega = numero
+                p.actualizado_en = ahora
+                await session.flush()
+                session.add(
+                    Auditoria(
+                        usuario=usuario or "desconocido",
+                        entidad="pedido",
+                        entidad_id=p.id,
+                        accion="agregar_a_ruta" if p is pedido else "reordenar_paradas",
+                        antes=previo,
+                        despues=construir_snapshot(p),
+                    )
+                )
+    logger.info("[rutas] %s agregó el pedido %s a la vuelta %s en la posición %s", usuario, pedido_id, viaje, lugar + 1)
+    return {"pedido_id": pedido_id, "viaje": viaje, "orden_entrega": lugar + 1}

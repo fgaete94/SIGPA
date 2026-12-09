@@ -1136,3 +1136,7 @@ tr.fila-seleccionada td{background:#fdecea}
 .repartidor .mapa-lienzo{height:55vh;min-height:280px}
 @media (max-width:720px){.col-check{width:auto}}
 .boton-apartar{margin-left:auto;white-space:nowrap;font-size:13px}
+/* Agregar un pedido a una vuelta en curso. */
+.agregar-parada{margin:6px 0 10px}
+.agregar-parada.abierto{display:grid;gap:8px;padding:12px;border:1px dashed var(--borde,#ccd);border-radius:10px;background:#f7f9ff}
+.agregar-parada .acciones{display:flex;gap:8px;margin:0}
