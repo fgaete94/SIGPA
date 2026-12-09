@@ -8,7 +8,7 @@ import { ETIQUETA_ESTADO, despachables, enDespacho, resuelta } from './estados';
 import HojaDeRuta from './HojaDeRuta';
 import MapaRuta, { NumeroParada } from './MapaRuta';
 import { opcionesDescarga } from './hojaRuta';
-import { enlaceComoLlegar, ordenarPorEntrega, rutaEnCurso, textoResultado } from './reparto';
+import { clientesRepetidos, eliminableEnRuta, enlaceComoLlegar, ordenarPorEntrega, rutaEnCurso, textoResultado } from './reparto';
 import { useArrastre } from './Arrastre';
 import { moverA } from './route';
 import { agruparPorViaje, contarViajes, reemplazarViaje, tituloGrupo, vueltasCambiadas } from './viajes';
@@ -43,6 +43,34 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
   const alternarEntrega = clave => setPorEntrega(s => { const n = new Set(s); if (n.has(clave)) n.delete(clave); else n.add(clave); return n; });
   const grupos = agruparPorViaje(paradas, viajes).map(g => (porEntrega.has(g.viaje ?? 'sin-viaje') ? { ...g, paradas: ordenarPorEntrega(g.paradas) } : g));
   const siguiente = siguienteParada(grupos);
+  // Seleccionar paradas para eliminarlas (por ejemplo, un pedido duplicado). Solo confirmados o no entregados:
+  // lo entregado y lo que ya salió en el camión no se borra. Lo marcado que ya no está o cambió de estado no cuenta.
+  const [seleccion, setSeleccion] = useState(() => new Set());
+  const [eliminando, setEliminando] = useState(false);
+  const [avisoEliminar, setAvisoEliminar] = useState(null);
+  const seleccionadas = paradas.filter(p => seleccion.has(p.id) && eliminableEnRuta(p));
+  const alternarSeleccion = id => setSeleccion(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  // El mismo cliente más de una vez en lo que falta entregar: casi siempre un reagendado más uno creado de nuevo.
+  const repetidosCliente = useMemo(() => clientesRepetidos(paradas), [paradas]);
+  const idsRepetidos = new Set(repetidosCliente.flatMap(g => g.ids));
+  // Marca el más nuevo de cada cliente repetido (el más antiguo guarda el intento fallido); se confirma antes de borrar.
+  function marcarRepetidos() {
+    const ids = repetidosCliente.flatMap(g => g.ids.slice(1)).filter(id => eliminableEnRuta(paradas.find(p => p.id === id)));
+    setSeleccion(new Set(ids)); setAvisoEliminar(null);
+  }
+  async function eliminarSeleccion() {
+    const lista = seleccionadas;
+    if (!lista.length) return;
+    const texto = lista.length === 1 ? `el pedido #${lista[0].id} de ${lista[0].cliente_nombre || 'el cliente'}` : `los ${lista.length} pedidos seleccionados (${lista.map(p => `#${p.id}`).join(', ')})`;
+    if (!(await confirmar(`¿Eliminar ${texto}? Sale de la ruta y se borra junto con sus productos. No se puede deshacer (queda registrado en la auditoría).`, { titulo: 'Eliminar pedidos', aceptar: 'Sí, eliminar', peligro: true }))) return;
+    setEliminando(true); setAvisoEliminar(null);
+    try {
+      const r = await api('/pedidos/eliminar', { method: 'POST', body: JSON.stringify({ ids: lista.map(p => p.id) }) });
+      setAvisoEliminar({ ok: true, texto: r.eliminados === 1 ? `Pedido #${lista[0].id} eliminado.` : `${r.eliminados} pedidos eliminados.` });
+      setSeleccion(new Set()); onActualizar();
+    } catch (e) { setAvisoEliminar({ ok: false, texto: `No se pudo eliminar: ${e.message}` }); }
+    finally { setEliminando(false); }
+  }
   // Pedidos que se pueden agregar a una vuelta en curso: pendientes, o confirmados que quedaron fuera de la ruta.
   const candidatos = useMemo(() => pedidos.filter(p => p.estado === 'pendiente' || (p.estado === 'confirmado' && p.orden_entrega == null)).sort((a, b) => (a.cliente_nombre || '').localeCompare(b.cliente_nombre || '', 'es')), [pedidos]);
   // Mientras se ve esta pantalla, se recarga sola para mostrar lo que marca el repartidor, y de inmediato al volver a la pestaña.
@@ -118,13 +146,17 @@ export default function RutaEnCurso({ pedidos, clientes, productos, viajes = [],
       {resultado.listos > 0 && <p>{resultado.listos === 1 ? `1 pedido de ${resultado.nombre} quedó` : `${resultado.listos} pedidos de ${resultado.nombre} quedaron`} {resultado.sale ? 'en despacho' : resultado.listos === 1 ? 'confirmado' : 'confirmados'}.</p>}
       {resultado.fallidos.length > 0 && <><p>No se pudieron cambiar:</p><ul>{resultado.fallidos.map(f => <li key={f}>{f}</li>)}</ul></>}
     </div>}
+    {repetidosCliente.length > 0 && <div className="notice no-print" role="status"><p>Hay clientes con más de un pedido en la ruta: {repetidosCliente.map(g => `${g.nombre} (${g.ids.map(id => `#${id}`).join(' y ')})`).join('; ')}. Si es el mismo pedido repetido, elimina uno.</p>
+      <p className="acciones"><button onClick={marcarRepetidos}>Marcar los más nuevos para eliminar</button></p></div>}
+    {seleccionadas.length > 0 && <div className="barra-seleccion no-print" role="status"><span><b>{seleccionadas.length}</b> {seleccionadas.length === 1 ? 'pedido seleccionado' : 'pedidos seleccionados'}</span><button className="peligro" disabled={eliminando} onClick={eliminarSeleccion}>{eliminando ? 'Eliminando…' : 'Eliminar'}</button><button disabled={eliminando} onClick={() => setSeleccion(new Set())}>Quitar selección</button></div>}
+    {avisoEliminar && <p role={avisoEliminar.ok ? 'status' : 'alert'} className={`${avisoEliminar.ok ? 'ok' : 'error'} no-print`}>{avisoEliminar.texto}</p>}
     {repetidos.length > 0 && <p className="notice">Hay pedidos de más de una planificación con el mismo número de parada ({repetidos.map(r => (r.viaje != null ? `ruta ${r.viaje}: ${r.numeros.join(', ')}` : r.numeros.join(', '))).join('; ')}). Revisa el orden antes de entregarla al repartidor o vuelve a planificar esos pedidos.</p>}
     {manual && <div className="notice aviso-orden no-print" role="status"><p>Cambiaste el orden de las paradas. Guárdalo para que el repartidor lo vea al actualizar su ruta.</p>
       <p className="acciones"><button className="primary" disabled={guardandoOrden} onClick={guardarOrden}>{guardandoOrden ? 'Guardando…' : 'Guardar orden'}</button><button disabled={guardandoOrden} onClick={() => setParadas(guardadas)}>Descartar cambios</button></p></div>}
     {errorOrden && <p role="alert" className="error no-print">{errorOrden}</p>}
     {verMapa && paradas.length > 0 && <MapaRuta grupos={grupos} foco={foco} avance/>}
     {paradas.length > 0 && !porEntregar.length && <p role="status" className="ok">Ruta terminada: el repartidor marcó todas las paradas.</p>}
-    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)} onActualizar={onActualizar} candidatos={candidatos}
+    {grupos.map(v => <ViajeEnCurso key={v.viaje ?? 'sin-viaje'} viaje={v} titulo={tituloGrupo(v, grupos)} onMover={porEntrega.has(v.viaje ?? 'sin-viaje') ? () => {} : moverEnViaje(v.viaje)} porEntrega={porEntrega.has(v.viaje ?? 'sin-viaje')} onPorEntrega={() => alternarEntrega(v.viaje ?? 'sin-viaje')} onEntregar={onEntregar} onVer={verParada} siguienteId={siguiente?.id} despachando={despachando} onCambiarRuta={destino => cambiarRuta(v, destino)} onActualizar={onActualizar} candidatos={candidatos} seleccion={seleccion} onSeleccionar={alternarSeleccion} repetidosIds={idsRepetidos}
       orden={numeros.length > 1 && v.viaje != null ? { primera: numeros[0] === v.viaje, ultima: numeros.at(-1) === v.viaje, moviendo, onSubir: () => moverVuelta(v.viaje, -1), onBajar: () => moverVuelta(v.viaje, 1) } : null}/>)}
     {!paradas.length && <p>No hay una ruta en curso. Selecciona pedidos en "Preparar ruta" y planifícala.</p>}
     {hoja && <HojaDeRuta paradas={hoja.paradas} viajes={hoja.viajes} ruta={hoja.ruta} clientes={clientes} productos={productos} onClose={() => setHoja(null)}/>}
@@ -236,7 +268,7 @@ function AsignarRepartidor({ grupos, onAsignada }) {
 }
 
 // Un viaje de la ruta en curso: encabezado y paradas, que se pueden reordenar arrastrando dentro del viaje.
-function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega, orden = null, onActualizar, candidatos = [] }) {
+function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, despachando, onCambiarRuta, porEntrega = false, onPorEntrega, orden = null, onActualizar, candidatos = [], seleccion = new Set(), onSeleccionar, repetidosIds = new Set() }) {
   const { paradas } = viaje;
   const { propsFila, propsManilla } = useArrastre(paradas.length, onMover);
   const porDespachar = despachables(paradas).length;
@@ -263,12 +295,13 @@ function ViajeEnCurso({ viaje, titulo, onMover, onEntregar, onVer, siguienteId, 
       const fila = propsFila(i);
       const lista = resuelta(p);
       const claseResultado = p.estado === 'entregado' ? ' parada-entregada' : p.estado === 'no_entregado' ? ' parada-no-entregada' : '';
-      return <div key={p.id} {...fila} className={`stop ${fila.className}${claseResultado}${p.id === siguienteId ? ' parada-siguiente' : ''}${porEntrega ? ' orden-entrega' : ''}`}>
+      return <div key={p.id} {...fila} className={`stop ${fila.className}${claseResultado}${p.id === siguienteId ? ' parada-siguiente' : ''}${porEntrega ? ' orden-entrega' : ''}${seleccion.has(p.id) ? ' fila-seleccionada' : ''}`}>
+        {eliminableEnRuta(p) ? <input type="checkbox" className="casilla-parada no-print" aria-label={`Seleccionar pedido ${p.id}`} checked={seleccion.has(p.id)} onChange={() => onSeleccionar?.(p.id)}/> : <span className="casilla-parada no-print" aria-hidden="true"/>}
         <button {...propsManilla(i, p.cliente_nombre || `pedido ${p.id}`)} className="manilla no-print">⠿</button>
         <NumeroParada numero={i + 1} parada={p} nombre={p.cliente_nombre || `pedido ${p.id}`} onVer={() => onVer(p.id)}/>
         <span>
           <strong>{p.cliente_nombre || `Cliente ${p.cliente_id}`} · #{p.id}</strong>
-          <span className="etiquetas"><span className={`badge ${p.estado}`}>{lista ? textoResultado(p) : ETIQUETA_ESTADO[p.estado]}</span>{p.id === siguienteId && <span className="badge siguiente">Siguiente</span>}</span>
+          <span className="etiquetas"><span className={`badge ${p.estado}`}>{lista ? textoResultado(p) : ETIQUETA_ESTADO[p.estado]}</span>{p.id === siguienteId && <span className="badge siguiente">Siguiente</span>}{repetidosIds.has(p.id) && <span className="badge repetido" title="Este cliente tiene otro pedido en la ruta">Cliente repetido</span>}</span>
           {lista && <RegistroParada parada={p} onActualizar={onActualizar}/>}
           <small>{p.direccion || 'Sin dirección registrada'}{p.comuna_nombre && !p.direccion?.includes(p.comuna_nombre) && ` · ${p.comuna_nombre}`}{p.cliente_telefono && ` · Tel: ${p.cliente_telefono}`}</small>
           {p.nota && <small className="nota-cliente">{p.nota}</small>}
