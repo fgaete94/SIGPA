@@ -188,6 +188,8 @@ export default function VistaRepartidor({ session, onLogout }) {
               <p>{listas === 1 ? 'parada lista' : 'paradas listas'} · {entregadas} {entregadas === 1 ? 'entregada' : 'entregadas'}</p>
             </div>
           </div>
+          {/* Con una sola ruta no hay encabezado por ruta: la carga va aquí. */}
+          {grupos.length === 1 && cargaPorProducto(paradas) && <p className="carga-vuelta carga-unica">Cargar: {cargaPorProducto(paradas)}</p>}
           <div className="barra-avance"><span style={{ width: `${(listas / paradas.length) * 100}%` }}/></div>
           <div className="mapa-filtros"><button type="button" className={`boton-combustible boton-mapa${verMapa ? ' con-carga' : ''}`} aria-expanded={verMapa} onClick={() => setVerMapa(v => !v)}>{verMapa ? 'Ocultar mapa' : 'Ver mapa'}</button>{botonCombustible}<button type="button" className="boton-combustible" onClick={() => setVerCierre(true)}>Gastos y cierre</button><button type="button" className="boton-combustible" onClick={() => setVerVenta(true)}>Venta en la calle</button></div>
         </div>

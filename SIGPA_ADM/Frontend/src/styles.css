@@ -1144,3 +1144,4 @@ tr.fila-seleccionada td{background:#fdecea}
 .stop .casilla-parada{width:19px;height:19px;flex:none}
 .stop.fila-seleccionada{background:#fdecea}
 .badge.repetido{background:#fdecea;color:#8a1f12;border:1px solid #f3b8b1}
+.repartidor .carga-unica{display:block;margin:6px 0 8px;font-weight:600}
